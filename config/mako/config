@@ -1,0 +1,14 @@
+font sans-serif 10
+background-color=#202932
+text-color=#e7edf3
+border-color=#333f4b
+border-size=1
+border-radius=8
+padding=12
+margin=10
+default-timeout=5000
+max-visible=3
+
+[urgency=high]
+border-color=#f297a1
+default-timeout=0

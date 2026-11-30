@@ -1,0 +1,22 @@
+add_newline = false
+command_timeout = 300
+format = "$directory$git_branch$git_status$character"
+
+[directory]
+style = "bold #80d4c4"
+truncation_length = 3
+format = "[$path]($style)[$read_only]($read_only_style) "
+
+[git_branch]
+symbol = ""
+style = "#a0afbd"
+format = "[$branch]($style) "
+
+[git_status]
+style = "#eab47c"
+format = "([$all_status$ahead_behind]($style) )"
+
+[character]
+success_symbol = "[❯](bold #80d4c4)"
+error_symbol = "[❯](bold #f297a1)"
+vimcmd_symbol = "[❮](bold #80d4c4)"

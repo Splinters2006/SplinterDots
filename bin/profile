@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+export ARCH_DOTFILES_CONFIG="$root/config"
+export ZDOTDIR="$ARCH_DOTFILES_CONFIG/zsh"
+export STARSHIP_CONFIG="$ARCH_DOTFILES_CONFIG/starship.toml"
+export PATH="$root/bin:$PATH"
+
+case "${1:-}" in
+    shell)
+        exec zsh -i
+        ;;
+    terminal)
+        export KITTY_CONFIG_DIRECTORY="$ARCH_DOTFILES_CONFIG/kitty"
+        exec kitty
+        ;;
+    verify)
+        exec Hyprland --verify-config -c "$ARCH_DOTFILES_CONFIG/hypr/hyprland.lua"
+        ;;
+    desktop)
+        if [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+            printf '%s\n' 'Start the desktop profile from a TTY after logging out of your graphical session.' >&2
+            exit 1
+        fi
+        missing=()
+        for program in start-hyprland quickshell zsh kitty fuzzel mako hyprlock; do
+            command -v "$program" >/dev/null || missing+=("$program")
+        done
+        if (( ${#missing[@]} )); then
+            printf 'Missing desktop commands: %s\n' "${missing[*]}" >&2
+            exit 1
+        fi
+
+        export XDG_CONFIG_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/desktop-config"
+        mkdir -p -- "$XDG_CONFIG_HOME"
+        for directory in hypr quickshell kitty mako fuzzel; do
+            link="$XDG_CONFIG_HOME/$directory"
+            target="$ARCH_DOTFILES_CONFIG/$directory"
+            if [[ -L "$link" && "$(readlink -- "$link")" == "$target" ]]; then
+                continue
+            fi
+            ln -sT -- "$target" "$link"
+        done
+        exec start-hyprland -- -c "$ARCH_DOTFILES_CONFIG/hypr/hyprland.lua"
+        ;;
+    *)
+        printf 'Usage: %s {shell|terminal|verify|desktop}\n' "$0" >&2
+        exit 2
+        ;;
+esac
