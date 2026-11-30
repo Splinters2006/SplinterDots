@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 destination="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin"
 checkout=$(mktemp -d)
 trap 'rm -rf -- "$checkout"' EXIT
 
 git -c advice.detachedHead=false clone --depth 1 --branch v0.1.3 https://github.com/cap153/rrwm.git "$checkout"
-python3 - "$checkout" <<'PYTHON'
+python3 - "$checkout" "$root/src/rrwm-drag-resize.rs" <<'PYTHON'
 from pathlib import Path
 import re
 import sys
@@ -39,11 +40,11 @@ edit(r"^([ \t]*)(\w+::)WindowInteraction\s*\{\s*window\s*\}(?=\s*=>)",
 
 add_after(r"^([ \t]*)pub pointer_op_edges: u32,[ \t]*$", "pointer state declaration", """\
 pub snap_drag_window: Option<wayland_backend::client::ObjectId>,
-pub tiled_resize_delta: Option<(i32, i32)>,
+pub tiled_resize: Option<crate::wm::layout::DragResize>,
 """)
 add_after(r"^([ \t]*)pointer_op_edges: 0,[ \t]*$", "pointer state initializer", """\
 snap_drag_window: None,
-tiled_resize_delta: None,
+tiled_resize: None,
 """)
 add_after(r"^([ \t]*)Action::MoveInteractive\s*=>\s*\{[ \t]*$", "interactive move handler", """\
 if self.pointer_op_mode != crate::wm::PointerOpMode::None || self.pending_op_end {
@@ -78,7 +79,7 @@ if let Some(id) = self.focused_window.clone() {
         if self.layout_roots.contains_key(&key) {
             self.pointer_op_mode = crate::wm::PointerOpMode::Resize;
             self.pointer_op_target = Some(id);
-            self.tiled_resize_delta = Some((0, 0));
+            self.tiled_resize = Some(crate::wm::layout::DragResize::default());
             self.pending_op_start = true;
             return;
         }
@@ -86,17 +87,14 @@ if let Some(id) = self.focused_window.clone() {
 }
 """, "    ")
 add_after(r"^([ \t]*)\w+::OpDelta \{ dx, dy \} => \{[ \t]*$", "pointer-motion handler", """\
-if let Some((last_x, last_y)) = state.tiled_resize_delta {
-    use crate::wm::layout::ResizeAxis;
-    state.tiled_resize_delta = Some((dx, dy));
+if let Some(resize) = &mut state.tiled_resize {
     if let Some(id) = &state.pointer_op_target {
         let key = state.windows.iter().find(|window| {
             &window.id == id && !window.is_floating && !window.is_fullscreen
         }).and_then(|window| Some((window.output.clone()?, window.tags)));
         if let Some(key) = key {
             if let (Some(output), Some(tree)) = (state.outputs.get(&key.0), state.layout_roots.get_mut(&key)) {
-                tree.apply_resize(id, output.usable_area, ResizeAxis::Horizontal, dx - last_x);
-                tree.apply_resize(id, output.usable_area, ResizeAxis::Vertical, dy - last_y);
+                resize.apply(tree, id, output.usable_area, dx, dy);
             }
         }
     }
@@ -104,7 +102,7 @@ if let Some((last_x, last_y)) = state.tiled_resize_delta {
 }
 """, "    ")
 add_after(r"^([ \t]*)\w+::OpRelease\s*=>\s*\{[ \t]*$", "pointer-release handler", """\
-state.tiled_resize_delta = None;
+state.tiled_resize = None;
 if let Some(id) = state.snap_drag_window.take() {
     if state.pointer_op_target.as_ref() == Some(&id) {
         let drop = state.windows.iter().find(|window| {
@@ -129,6 +127,8 @@ if let Some(id) = state.snap_drag_window.take() {
     }
 }
 """, "    ")
+layout = source / "wm/layout.rs"
+layout.write_text(layout.read_text().rstrip() + "\n\n" + Path(sys.argv[2]).read_text())
 print("Enabled hover focus, snap-on-drop, and interactive tiled resizing.")
 PYTHON
 cargo build --release --locked --manifest-path "$checkout/Cargo.toml"
