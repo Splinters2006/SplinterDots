@@ -79,10 +79,3 @@ opens the River config instead of the Hyprland settings center. The tools
 shortcut jumps to workspace 10. rrwm has no documented equivalent for
 Hyprland's pin action on Super+Shift+T, or for its per-binding lock and
 repeat flags on the laptop keys.
-
-## Hyprland profile
-
-Use `./bin/profile hyprland` to launch the Hyprland profile from a TTY and
-`./bin/profile verify` to parse its Lua config. Its desktop settings are under
-`config/hypr` and `config/quickshell/desktop`. Create
-`config/hypr/local.lua` for machine-specific overrides.

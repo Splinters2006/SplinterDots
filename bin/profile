@@ -14,25 +14,13 @@ case "${1:-}" in
         export KITTY_CONFIG_DIRECTORY="$ARCH_DOTFILES_CONFIG/kitty"
         exec kitty
         ;;
-    verify)
-        exec Hyprland --verify-config -c "$ARCH_DOTFILES_CONFIG/hypr/hyprland.lua"
-        ;;
-    desktop|river|hyprland)
+    desktop|river)
         if [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
             printf '%s\n' 'Start the desktop profile from a TTY after logging out of your graphical session.' >&2
             exit 1
         fi
-        programs=(zsh kitty fuzzel mako)
-        directories=(kitty fuzzel mako)
-        if [[ "$1" == hyprland ]]; then
-            programs+=(start-hyprland quickshell hyprlock)
-            directories+=(hypr quickshell)
-        else
-            programs+=(river rrwm swaylock swaybg)
-            directories+=(river swaylock)
-        fi
         missing=()
-        for program in "${programs[@]}"; do
+        for program in zsh kitty fuzzel mako river rrwm swaylock swaybg; do
             command -v "$program" >/dev/null || missing+=("$program")
         done
         if (( ${#missing[@]} )); then
@@ -42,7 +30,7 @@ case "${1:-}" in
 
         export XDG_CONFIG_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/desktop-config"
         mkdir -p -- "$XDG_CONFIG_HOME"
-        for directory in "${directories[@]}"; do
+        for directory in kitty fuzzel mako river swaylock; do
             link="$XDG_CONFIG_HOME/$directory"
             target="$ARCH_DOTFILES_CONFIG/$directory"
             if [[ -L "$link" && "$(readlink -- "$link")" == "$target" ]]; then
@@ -50,9 +38,6 @@ case "${1:-}" in
             fi
             ln -sT -- "$target" "$link"
         done
-        if [[ "$1" == hyprland ]]; then
-            exec start-hyprland -- -c "$ARCH_DOTFILES_CONFIG/hypr/hyprland.lua"
-        fi
         # rrwm reads this path directly, independent of XDG_CONFIG_HOME.
         rrwm_config="$HOME/.config/river/rrwm.toml"
         target="$ARCH_DOTFILES_CONFIG/river/rrwm.toml"
@@ -68,7 +53,7 @@ case "${1:-}" in
         exec river -c 'exec "$ARCH_DOTFILES_CONFIG/river/init"'
         ;;
     *)
-        printf 'Usage: %s {shell|terminal|verify|desktop|river|hyprland}\n' "$0" >&2
+        printf 'Usage: %s {shell|terminal|desktop|river}\n' "$0" >&2
         exit 2
         ;;
 esac
