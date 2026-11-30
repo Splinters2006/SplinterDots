@@ -1,12 +1,44 @@
 // Appended to rrwm's layout module by bin/build-rrwm-hover.
-#[derive(Default)]
+// river_window_v1.edges bit values.
+const RESIZE_TOP: u32 = 1;
+const RESIZE_BOTTOM: u32 = 2;
+const RESIZE_LEFT: u32 = 4;
+const RESIZE_RIGHT: u32 = 8;
+
+pub fn pointer_resize_edges(pointer: Option<(i32, i32)>, window: Option<Geometry>) -> u32 {
+    let (Some((x, y)), Some(area)) = (pointer, window) else {
+        return RESIZE_RIGHT | RESIZE_BOTTOM;
+    };
+    let horizontal = if x < area.x + area.w / 2 {
+        RESIZE_LEFT
+    } else {
+        RESIZE_RIGHT
+    };
+    let vertical = if y < area.y + area.h / 2 {
+        RESIZE_TOP
+    } else {
+        RESIZE_BOTTOM
+    };
+    horizontal | vertical
+}
+
 pub struct DragResize {
+    edges: u32,
     horizontal: Option<(f32, f32)>,
     vertical: Option<(f32, f32)>,
     started: bool,
 }
 
 impl DragResize {
+    pub fn new(edges: u32) -> Self {
+        Self {
+            edges,
+            horizontal: None,
+            vertical: None,
+            started: false,
+        }
+    }
+
     pub fn apply(
         &mut self,
         tree: &mut LayoutNode,
@@ -16,19 +48,41 @@ impl DragResize {
         dy: i32,
     ) {
         if !self.started {
-            self.horizontal = drag_split(tree, target, area, ResizeAxis::Horizontal)
-                .map(|(ratio, span)| (*ratio, span));
-            self.vertical = drag_split(tree, target, area, ResizeAxis::Vertical)
-                .map(|(ratio, span)| (*ratio, span));
+            self.horizontal = drag_split(
+                tree,
+                target,
+                area,
+                ResizeAxis::Horizontal,
+                self.edges & RESIZE_LEFT != 0,
+            )
+            .map(|(ratio, span)| (*ratio, span));
+            self.vertical = drag_split(
+                tree,
+                target,
+                area,
+                ResizeAxis::Vertical,
+                self.edges & RESIZE_TOP != 0,
+            )
+            .map(|(ratio, span)| (*ratio, span));
             self.started = true;
         }
 
-        for (axis, baseline, delta) in [
-            (ResizeAxis::Horizontal, self.horizontal, dx),
-            (ResizeAxis::Vertical, self.vertical, dy),
+        for (axis, baseline, delta, leading) in [
+            (
+                ResizeAxis::Horizontal,
+                self.horizontal,
+                dx,
+                self.edges & RESIZE_LEFT != 0,
+            ),
+            (
+                ResizeAxis::Vertical,
+                self.vertical,
+                dy,
+                self.edges & RESIZE_TOP != 0,
+            ),
         ] {
             if let Some((initial, span)) = baseline {
-                if let Some((ratio, _)) = drag_split(tree, target, area, axis) {
+                if let Some((ratio, _)) = drag_split(tree, target, area, axis, leading) {
                     // A positive pointer delta always moves the divider right or down.
                     *ratio = (initial + delta as f32 / span).clamp(0.05, 0.95);
                 }
@@ -42,6 +96,7 @@ fn drag_split<'a>(
     target: &ObjectId,
     area: Geometry,
     axis: ResizeAxis,
+    leading: bool,
 ) -> Option<(&'a mut f32, f32)> {
     let LayoutNode::Container {
         split_type,
@@ -77,8 +132,9 @@ fn drag_split<'a>(
         (horizontal, &axis),
         (true, ResizeAxis::Horizontal) | (false, ResizeAxis::Vertical)
     );
-    drag_split(child, target, child_area, axis)
-        .or_else(|| (matches_axis && span > 0).then_some((ratio, span as f32)))
+    // A tile in the first child touches the divider on its trailing edge.
+    drag_split(child, target, child_area, axis, leading)
+        .or_else(|| (matches_axis && left != leading && span > 0).then_some((ratio, span as f32)))
 }
 
 fn drag_contains(node: &LayoutNode, target: &ObjectId) -> bool {

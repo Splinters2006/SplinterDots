@@ -41,10 +41,14 @@ edit(r"^([ \t]*)(\w+::)WindowInteraction\s*\{\s*window\s*\}(?=\s*=>)",
 add_after(r"^([ \t]*)pub pointer_op_edges: u32,[ \t]*$", "pointer state declaration", """\
 pub snap_drag_window: Option<wayland_backend::client::ObjectId>,
 pub tiled_resize: Option<crate::wm::layout::DragResize>,
+pub last_pointer_position: Option<(i32, i32)>,
+pub resize_from_pointer: bool,
 """)
 add_after(r"^([ \t]*)pointer_op_edges: 0,[ \t]*$", "pointer state initializer", """\
 snap_drag_window: None,
 tiled_resize: None,
+last_pointer_position: None,
+resize_from_pointer: false,
 """)
 add_after(r"^([ \t]*)Action::MoveInteractive\s*=>\s*\{[ \t]*$", "interactive move handler", """\
 if self.pointer_op_mode != crate::wm::PointerOpMode::None || self.pending_op_end {
@@ -79,13 +83,43 @@ if let Some(id) = self.focused_window.clone() {
         if self.layout_roots.contains_key(&key) {
             self.pointer_op_mode = crate::wm::PointerOpMode::Resize;
             self.pointer_op_target = Some(id);
-            self.tiled_resize = Some(crate::wm::layout::DragResize::default());
+            self.resize_from_pointer = true;
             self.pending_op_start = true;
             return;
         }
     }
 }
 """, "    ")
+edit(r"^([ \t]*)self\.pointer_op_edges\s*=\s*10;[^\n]*$", "floating resize edge assignment",
+     lambda m: m[1] + "self.resize_from_pointer = true;")
+
+add_after(r"^([ \t]*)\w+::PointerPosition\s*\{\s*x\s*,\s*y\s*\}\s*=>\s*\{[ \t]*$",
+          "pointer position handler", "state.last_pointer_position = Some((x, y));", "    ")
+
+add_after(r"^([ \t]*)\w+::ManageStart\s*=>\s*\{[ \t]*$", "manage start handler", """\
+if std::mem::take(&mut state.resize_from_pointer) && state.pending_op_start {
+    if let Some(window) = state.pointer_op_target.as_ref()
+        .and_then(|id| state.windows.iter().find(|window| &window.id == id))
+    {
+        let geometry = if window.is_floating {
+            Some(window.float_geo)
+        } else {
+            state.last_geometry.get(&window.id).copied()
+        };
+        let edges = crate::wm::layout::pointer_resize_edges(state.last_pointer_position, geometry);
+        state.pointer_op_edges = edges;
+        if !window.is_floating {
+            state.tiled_resize = Some(crate::wm::layout::DragResize::new(edges));
+        }
+    }
+}
+""", "    ")
+
+edit(r"^([ \t]*)new_geo\.x\s*=\s*initial_geo\.x\s*\+\s*dx;[ \t]*$", "floating left-edge anchor",
+     lambda m: m[1] + "new_geo.x = initial_geo.x + initial_geo.w - new_geo.w;")
+edit(r"^([ \t]*)new_geo\.y\s*=\s*initial_geo\.y\s*\+\s*dy;[ \t]*$", "floating top-edge anchor",
+     lambda m: m[1] + "new_geo.y = initial_geo.y + initial_geo.h - new_geo.h;")
+
 add_after(r"^([ \t]*)\w+::OpDelta \{ dx, dy \} => \{[ \t]*$", "pointer-motion handler", """\
 if let Some(resize) = &mut state.tiled_resize {
     if let Some(id) = &state.pointer_op_target {
