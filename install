@@ -65,7 +65,7 @@ packages=(
     zsh starship kitty fuzzel mako swaylock swaybg
     ttf-dejavu adwaita-icon-theme
     python python-gobject gtk4 gtk4-layer-shell
-    thunar gvfs nano
+    thunar gvfs nano xdg-utils
     grim slurp wl-clipboard brightnessctl playerctl
     pipewire-pulse wireplumber
     networkmanager bluez bluez-utils blueman
@@ -102,6 +102,14 @@ done
 if (( ${#app_packages[@]} )); then
     yay -S --needed -- "${app_packages[@]}"
 fi
+
+# Desktop applications use the profile's separate XDG config directory.
+for config_home in "${XDG_CONFIG_HOME:-$HOME/.config}" "$state/desktop-config"; do
+    mkdir -p -- "$config_home"
+    XDG_CONFIG_HOME="$config_home" xdg-mime default zen.desktop \
+        text/html application/xhtml+xml x-scheme-handler/http x-scheme-handler/https
+done
+
 if pacman -Q rustup >/dev/null 2>&1 && ! rustc --version >/dev/null 2>&1; then
     rustup default stable
 fi
