@@ -1,0 +1,9 @@
+color=151a21
+inside-color=202932
+ring-color=80d4c4
+text-color=e7edf3
+key-hl-color=80d4c4
+ring-wrong-color=f297a1
+line-uses-inside
+indicator-radius=48
+indicator-thickness=4

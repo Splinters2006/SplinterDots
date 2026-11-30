@@ -17,13 +17,22 @@ case "${1:-}" in
     verify)
         exec Hyprland --verify-config -c "$ARCH_DOTFILES_CONFIG/hypr/hyprland.lua"
         ;;
-    desktop)
+    desktop|river|hyprland)
         if [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
             printf '%s\n' 'Start the desktop profile from a TTY after logging out of your graphical session.' >&2
             exit 1
         fi
+        programs=(zsh kitty fuzzel mako)
+        directories=(kitty fuzzel mako)
+        if [[ "$1" == hyprland ]]; then
+            programs+=(start-hyprland quickshell hyprlock)
+            directories+=(hypr quickshell)
+        else
+            programs+=(river rrwm waybar swaylock swaybg)
+            directories+=(river waybar swaylock)
+        fi
         missing=()
-        for program in start-hyprland quickshell zsh kitty fuzzel mako hyprlock; do
+        for program in "${programs[@]}"; do
             command -v "$program" >/dev/null || missing+=("$program")
         done
         if (( ${#missing[@]} )); then
@@ -33,7 +42,7 @@ case "${1:-}" in
 
         export XDG_CONFIG_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/desktop-config"
         mkdir -p -- "$XDG_CONFIG_HOME"
-        for directory in hypr quickshell kitty mako fuzzel; do
+        for directory in "${directories[@]}"; do
             link="$XDG_CONFIG_HOME/$directory"
             target="$ARCH_DOTFILES_CONFIG/$directory"
             if [[ -L "$link" && "$(readlink -- "$link")" == "$target" ]]; then
@@ -41,10 +50,15 @@ case "${1:-}" in
             fi
             ln -sT -- "$target" "$link"
         done
-        exec start-hyprland -- -c "$ARCH_DOTFILES_CONFIG/hypr/hyprland.lua"
+        if [[ "$1" == hyprland ]]; then
+            exec start-hyprland -- -c "$ARCH_DOTFILES_CONFIG/hypr/hyprland.lua"
+        fi
+        export XDG_CURRENT_DESKTOP=river XDG_SESSION_TYPE=wayland
+        export ARCH_DOTFILES_RIVER_PID=$$
+        exec river
         ;;
     *)
-        printf 'Usage: %s {shell|terminal|verify|desktop}\n' "$0" >&2
+        printf 'Usage: %s {shell|terminal|verify|desktop|river|hyprland}\n' "$0" >&2
         exit 2
         ;;
 esac

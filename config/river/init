@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -eu
+
+# Optional local environment, output commands, and autostarts.
+if [[ -r "$XDG_CONFIG_HOME/river/local.sh" ]]; then
+    source "$XDG_CONFIG_HOME/river/local.sh"
+fi
+
+if [[ -n "${RIVER_WALLPAPER:-}" ]]; then
+    swaybg -i "$RIVER_WALLPAPER" -m fill &
+else
+    swaybg -c '#151a21' &
+fi
+mako &
+waybar &
+exec rrwm

@@ -1,0 +1,75 @@
+[input.keyboard]
+layout = "us"
+
+[animations]
+enable = "false"
+
+[window]
+gaps = "6"
+smart_borders = "false"
+
+[window.active]
+border = { width = "2", color = "#80d4c4", resize_color = "#eab47c" }
+
+[waybar]
+tag_icons = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+focused_style = "<span color='#80d4c4' weight='bold'>"
+occupied_style = "<span color='#e7edf3'>"
+empty_style = "<span color='#a0afbd'>"
+
+[keybindings.super]
+Return = { action = "spawn", args = ["kitty"] }
+d = { action = "spawn", args = ["fuzzel"] }
+e = { action = "spawn", args = ["thunar"] }
+l = { action = "spawn", args = ["swaylock"] }
+q = { action = "close_focused" }
+f = { action = "toggle_fullscreen" }
+v = { action = "toggle_window_floating" }
+1 = { action = "focus", args = ["1"] }
+2 = { action = "focus", args = ["2"] }
+3 = { action = "focus", args = ["3"] }
+4 = { action = "focus", args = ["4"] }
+5 = { action = "focus", args = ["5"] }
+6 = { action = "focus", args = ["6"] }
+7 = { action = "focus", args = ["7"] }
+8 = { action = "focus", args = ["8"] }
+9 = { action = "focus", args = ["9"] }
+
+[keybindings."super+ctrl"]
+h = { action = "focus", args = ["left"] }
+j = { action = "focus", args = ["down"] }
+k = { action = "focus", args = ["up"] }
+l = { action = "focus", args = ["right"] }
+
+[keybindings."super+shift"]
+1 = { action = "move", args = ["1"] }
+2 = { action = "move", args = ["2"] }
+3 = { action = "move", args = ["3"] }
+4 = { action = "move", args = ["4"] }
+5 = { action = "move", args = ["5"] }
+6 = { action = "move", args = ["6"] }
+7 = { action = "move", args = ["7"] }
+8 = { action = "move", args = ["8"] }
+9 = { action = "move", args = ["9"] }
+h = { action = "move", args = ["left"] }
+j = { action = "move", args = ["down"] }
+k = { action = "move", args = ["up"] }
+l = { action = "move", args = ["right"] }
+s = { action = "spawn", args = ["arch-dotfiles-screenshot"] }
+r = { action = "reload_configuration" }
+Escape = { action = "shell", cmd = 'if [ -n "$ARCH_DOTFILES_RIVER_PID" ]; then kill -TERM "$ARCH_DOTFILES_RIVER_PID"; fi' }
+
+[keybindings.none]
+XF86AudioRaiseVolume = { action = "spawn", args = ["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", "5%+"] }
+XF86AudioLowerVolume = { action = "spawn", args = ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"] }
+XF86AudioMute = { action = "spawn", args = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"] }
+XF86AudioMicMute = { action = "spawn", args = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"] }
+XF86MonBrightnessUp = { action = "spawn", args = ["brightnessctl", "--class=backlight", "--min-value=1", "set", "+5%"] }
+XF86MonBrightnessDown = { action = "spawn", args = ["brightnessctl", "--class=backlight", "--min-value=1", "set", "5%-"] }
+XF86AudioPlay = { action = "spawn", args = ["playerctl", "play-pause"] }
+XF86AudioNext = { action = "spawn", args = ["playerctl", "next"] }
+XF86AudioPrev = { action = "spawn", args = ["playerctl", "previous"] }
+
+[pointer.super]
+BTN_LEFT = { action = "move_interactive" }
+BTN_RIGHT = { action = "resize_interactive" }
