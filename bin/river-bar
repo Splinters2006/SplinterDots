@@ -223,7 +223,7 @@ def main():
             "apps": ("Apps", "view-app-grid-symbolic", "Open Fuzzel", ["fuzzel"]),
             "settings": ("Settings", "emblem-system-symbolic", "Open Dotfiles Home", [str(ROOT / "bin/customize")]),
             "bluetooth": (None, "bluetooth-symbolic", "Open Overskride", ["overskride"]),
-            "terminal": (None, "utilities-terminal-symbolic", "Open terminal", ["ghostty"]),
+            "terminal": (None, "utilities-terminal-symbolic", "Open terminal", ["kitty"]),
             "files": (None, "system-file-manager-symbolic", "Open home folder", ["thunar", str(Path.home())]),
             "browser": (None, "web-browser-symbolic", "Open Zen Browser", ["zen-browser"]),
             "screenshot": (None, "camera-photo-symbolic", "Copy a region to the clipboard", [str(ROOT / "bin/arch-dotfiles-screenshot")]),

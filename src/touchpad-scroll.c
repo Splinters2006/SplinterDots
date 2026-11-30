@@ -1,4 +1,5 @@
 #include <stdbool.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,9 @@
 struct settings {
     struct river_libinput_config_v1 *config;
     int scroll_state;
+    int mouse_scroll;
+    double mouse_speed;
+    double touchpad_speed;
     uint32_t mouse_profile;
     unsigned applied;
     unsigned failed;
@@ -42,6 +46,13 @@ static int result_event(const void *implementation, void *target, uint32_t opcod
     return 0;
 }
 
+static int track_result(struct river_libinput_result_v1 *result, struct settings *settings)
+{
+    if (result == NULL)
+        return -1;
+    return wl_proxy_add_dispatcher((struct wl_proxy *)result, result_event, NULL, settings);
+}
+
 static int device_event(const void *implementation, void *target, uint32_t opcode,
                         const struct wl_message *message, union wl_argument *args)
 {
@@ -62,20 +73,24 @@ static int device_event(const void *implementation, void *target, uint32_t opcod
     } else if (strcmp(message->name, "done") == 0 && !device->configured) {
         struct settings *settings = device->settings;
         struct river_libinput_device_v1 *input = (struct river_libinput_device_v1 *)proxy;
-        struct river_libinput_result_v1 *result;
-
         device->configured = true;
-        if (device->touchpad && device->natural_scroll && settings->scroll_state >= 0) {
-            result = river_libinput_device_v1_set_natural_scroll(input, (uint32_t)settings->scroll_state);
-        } else if (!device->touchpad && (device->accel_profiles & settings->mouse_profile) != 0) {
-            result = river_libinput_device_v1_set_accel_profile(input, settings->mouse_profile);
-        } else {
-            return 0;
+        if (!device->touchpad && (device->accel_profiles & settings->mouse_profile) != 0) {
+            if (track_result(river_libinput_device_v1_set_accel_profile(input, settings->mouse_profile), settings) < 0)
+                return -1;
         }
 
-        if (result == NULL)
-            return -1;
-        return wl_proxy_add_dispatcher((struct wl_proxy *)result, result_event, NULL, settings);
+        int scroll = device->touchpad ? settings->scroll_state : settings->mouse_scroll;
+        if (device->natural_scroll && scroll >= 0) {
+            if (track_result(river_libinput_device_v1_set_natural_scroll(input, (uint32_t)scroll), settings) < 0)
+                return -1;
+        }
+
+        double speed = device->touchpad ? settings->touchpad_speed : settings->mouse_speed;
+        if (device->accel_profiles != 0 && !isnan(speed)) {
+            struct wl_array amount = {.size = sizeof(speed), .alloc = sizeof(speed), .data = &speed};
+            return track_result(river_libinput_device_v1_set_accel_speed(input, &amount), settings);
+        }
+
     }
     return 0;
 }
@@ -128,9 +143,21 @@ static const struct wl_registry_listener registry_listener = {
     .global_remove = removed,
 };
 
+static bool parse_speed(const char *value, double *speed)
+{
+    char *end;
+    double number = strtod(value, &end);
+    if (end == value || *end != '\0' || !isfinite(number) || number < -1 || number > 1)
+        return false;
+    *speed = number;
+    return true;
+}
+
 int main(int argc, char **argv)
 {
-    struct settings settings = {.scroll_state = -1};
+    struct settings settings = {
+        .scroll_state = -1, .mouse_scroll = -1, .mouse_speed = NAN, .touchpad_speed = NAN,
+    };
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "enabled") == 0) {
             settings.scroll_state = RIVER_LIBINPUT_DEVICE_V1_NATURAL_SCROLL_STATE_ENABLED;
@@ -140,8 +167,17 @@ int main(int argc, char **argv)
             settings.mouse_profile = RIVER_LIBINPUT_DEVICE_V1_ACCEL_PROFILE_FLAT;
         } else if (strcmp(argv[i], "mouse-adaptive") == 0) {
             settings.mouse_profile = RIVER_LIBINPUT_DEVICE_V1_ACCEL_PROFILE_ADAPTIVE;
+        } else if (strcmp(argv[i], "mouse-scroll=enabled") == 0) {
+            settings.mouse_scroll = RIVER_LIBINPUT_DEVICE_V1_NATURAL_SCROLL_STATE_ENABLED;
+        } else if (strcmp(argv[i], "mouse-scroll=disabled") == 0) {
+            settings.mouse_scroll = RIVER_LIBINPUT_DEVICE_V1_NATURAL_SCROLL_STATE_DISABLED;
+        } else if (strncmp(argv[i], "mouse-speed=", 12) == 0 && parse_speed(argv[i] + 12, &settings.mouse_speed)) {
+            continue;
+        } else if (strncmp(argv[i], "touchpad-speed=", 15) == 0 && parse_speed(argv[i] + 15, &settings.touchpad_speed)) {
+            continue;
         } else {
-            fputs("Usage: touchpad-scroll [enabled|disabled] [mouse-flat|mouse-adaptive]\n", stderr);
+            fputs("Usage: touchpad-scroll [enabled|disabled] [mouse-flat|mouse-adaptive] "
+                  "[mouse-scroll=enabled|disabled] [mouse-speed=-1..1] [touchpad-speed=-1..1]\n", stderr);
             return EXIT_FAILURE;
         }
     }

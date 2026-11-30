@@ -6,14 +6,10 @@ if [[ -r "$XDG_CONFIG_HOME/river/local.sh" ]]; then
     source "$XDG_CONFIG_HOME/river/local.sh"
 fi
 
+export RIVER_NATURAL_SCROLL RIVER_MOUSE_ACCEL
 river-appearance &
-natural_scroll=enabled
-if [[ -r "$XDG_CONFIG_HOME/river/natural-scroll" ]]; then
-    IFS= read -r natural_scroll < "$XDG_CONFIG_HOME/river/natural-scroll" || true
-fi
-touchpad-scroll "${RIVER_NATURAL_SCROLL:-${natural_scroll:-enabled}}" "${RIVER_MOUSE_ACCEL:-mouse-flat}" &
 mako &
-ghostty &
+kitty &
 rrwm_command="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin/rrwm-hover"
 if [[ ! -x "$rrwm_command" ]]; then
     rrwm_command=rrwm

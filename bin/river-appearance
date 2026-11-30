@@ -9,6 +9,7 @@ import subprocess
 from gi.repository import Gio, GLib, GLibUnix
 
 from bar_config import parse_settings
+from input_config import get_settings, input_arguments
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,6 +39,8 @@ class Appearance:
         self.background_file = config / "river/background"
         self.bar_config = config / "bar/settings.toml"
         self.bar_css = config / "bar/style.css"
+        self.input_config = config / "river/input.toml"
+        self.input_process = None
         self.wallpaper = self.pending_wallpaper = self.bar = None
         self.wallpaper_command = None
         self.wallpaper_timer = 0
@@ -55,6 +58,8 @@ class Appearance:
         changed = {Path(item.get_path()) for item in (file, other) if item and item.get_path()}
         if self.background_file in changed:
             self.dirty.add("background")
+        if self.input_config in changed:
+            self.dirty.add("input")
         if changed & {self.bar_config, self.bar_css}:
             self.dirty.add("bar")
         if self.dirty and not self.refresh_timer:
@@ -66,8 +71,10 @@ class Appearance:
             try:
                 if name == "background":
                     self.update_background()
-                else:
+                elif name == "bar":
                     self.update_bar()
+                else:
+                    self.update_input()
             except (OSError, ValueError) as error:
                 print(f"Could not apply {name}: {error}", flush=True)
         self.dirty.clear()
@@ -103,6 +110,11 @@ class Appearance:
         stop(self.bar)
         self.bar = subprocess.Popen([str(ROOT / "bin/river-bar")]) if enabled else None
 
+    def update_input(self):
+        args = input_arguments(get_settings(), os.environ)
+        stop(self.input_process)
+        self.input_process = subprocess.Popen([str(ROOT / "bin/touchpad-scroll"), *args])
+
     def finish(self):
         self.loop.quit()
         return False
@@ -111,11 +123,11 @@ class Appearance:
         for sig in (signal.SIGTERM, signal.SIGINT):
             GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, self.finish)
         try:
-            self.dirty.update(("background", "bar"))
+            self.dirty.update(("background", "bar", "input"))
             self.refresh()
             self.loop.run()
         finally:
-            for process in (self.pending_wallpaper, self.wallpaper, self.bar):
+            for process in (self.pending_wallpaper, self.wallpaper, self.bar, self.input_process):
                 stop(process)
 
 

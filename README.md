@@ -1,7 +1,7 @@
 # Arch dotfiles
 
 A standalone Arch desktop profile with River, rrwm tiling, Zsh,
-Ghostty, Fuzzel, Mako, and Swaylock. River uses a solid background and disables
+Kitty, Fuzzel, Mako, and Swaylock. River uses a solid background and disables
 rrwm animations by default. The profile includes a compact GTK panel.
 
 ## Try it
@@ -10,7 +10,7 @@ Run these from the checkout.
 
 ```sh
 ./bin/profile shell      # open a Zsh session
-./bin/profile terminal   # open a Ghostty window using the new Zsh config
+./bin/profile terminal   # open a Kitty window using the new Zsh config
 ```
 
 The River profile uses Arch's [River package](https://archlinux.org/packages/extra/x86_64/river/)
@@ -18,13 +18,13 @@ and [rrwm](https://github.com/cap153/rrwm) for split-based tiling. The rrwm
 binary is available through the AUR.
 
 ```sh
-sudo pacman -Syu --needed river swaylock swaybg fuzzel mako ghostty zsh
+sudo pacman -Syu --needed river swaylock swaybg fuzzel mako kitty zsh
 yay -S --needed rrwm-bin
 ```
 
 Log in on a TTY after leaving your graphical session and run
 `./bin/profile desktop` (or `./bin/profile river`). Use
-**Super+Shift+Escape** to exit. A Ghostty window opens at startup.
+**Super+Shift+Escape** to exit. A Kitty window opens at startup.
 
 The launcher uses its own XDG config directory under
 `~/.local/state/arch-dotfiles/desktop-config` by default. Applications launched
@@ -39,7 +39,7 @@ enable the corresponding hardware shortcuts. Starship is optional.
 
 ## Bar
 
-The panel shows the active app, clock, volume, and battery with symbolic icons.
+The panel shows the active app, clock, volume, and battery with symbolic icons. The Clock shows time only. Add the Date widget to display the date separately.
 Click the volume indicator to toggle mute. Battery appears when available. **Apps** opens Fuzzel and **Settings** opens
 Dotfiles Home. The Bluetooth button opens Overskride when installed. The panel is enabled by default and launches from the River startup script.
 
@@ -66,9 +66,9 @@ For direct edits, the ordered `left`, `center`, and `right` lists live in
 
 Click **Settings** in the bar or press **Super+W** to open Dotfiles Home.
 Choose a card for wallpaper, the status bar, windows, touchpad, terminal,
-launcher, or notifications. **Keybinds** lets you edit common app keys, and
+launcher, or notifications. **Keybinds** lets you add, edit, or remove keyboard, mouse, and resize-mode bindings, and
 **Advanced** opens the profile’s configuration files for direct editing.
-The wallpaper picker runs inside Dotfiles Home. The app needs `python-gobject` and `gtk4`.
+Put pictures in `wallpapers/` or use **Import picture** in the Background page. The page shows thumbnails and previews the selected picture before you save. The app needs `python-gobject` and `gtk4`.
 
 Use **Save changes** to apply a page’s edits. The page tells you whether to
 reopen an app, reload rrwm, or sign out and back in. **Undo last save** is
@@ -81,37 +81,33 @@ opens the rrwm TOML directly in your terminal editor.
 | Startup programs and background | `config/river/init` and `config/river/background` |
 | Prompt | `config/starship.toml` |
 | Shell aliases and defaults | `config/zsh/.zshrc` |
-| Terminal, launcher, notifications, and lock screen | `config/ghostty/config.ghostty`, `config/fuzzel/fuzzel.ini`, `config/mako/config`, and `config/swaylock/config` |
+| Terminal, launcher, notifications, and lock screen | `config/kitty/kitty.conf`, `config/fuzzel/fuzzel.ini`, `config/mako/config`, and `config/swaylock/config` |
 
 Create `config/river/local.sh` for local environment settings or startup
 commands. Set `RIVER_WALLPAPER="$HOME/Pictures/wallpaper.jpg"` there to choose a
 fallback image before saving a wallpaper in Dotfiles Home. Create `config/zsh/local.zsh` for personal aliases and exports. Set
 `ARCH_DOTFILES_STARSHIP=0` there to use the built-in prompt or
 `ARCH_DOTFILES_ZOXIDE=1` to enable installed zoxide. Create
-`config/ghostty/local.conf` to override Ghostty defaults. Git ignores all three
+`config/kitty/local.conf` to override Kitty defaults. Git ignores all three
 local files.
 
 ## Mouse and touchpad
 
-River starts with mouse acceleration off. To apply the flat profile without
-signing out, run `./bin/touchpad-scroll mouse-flat` from a River terminal.
-Use `mouse-adaptive` to restore acceleration for the current session, and set
-`RIVER_MOUSE_ACCEL=mouse-adaptive` in `config/river/local.sh` to keep it on.
+**Dotfiles Home → Mouse and touchpad** controls sensitivity, mouse acceleration,
+scroll direction for each device, and pointer size. Motion and scrolling change
+on save. Pointer size takes effect next sign-in, including on compositor-drawn
+cursors after you build the custom rrwm version.
 
-Natural scrolling is enabled for touchpads when River starts. Change it on the
-**Touchpad** page in Dotfiles Home. From a River
-terminal, run `./bin/touchpad-scroll enabled` to apply it immediately. To use
-traditional scrolling, run it with `disabled` and set
-`RIVER_NATURAL_SCROLL=disabled` in `config/river/local.sh` for future sessions.
-The local startup override takes precedence over the setting in Dotfiles Home.
-The helper builds on first use with a C compiler, pkg-config, and Wayland's
-scanner. It selects devices with two-finger or edge scrolling.
+The profile starts with mouse acceleration off and natural touchpad scrolling
+on. Local overrides `RIVER_MOUSE_ACCEL` and `RIVER_NATURAL_SCROLL` still take
+precedence. The input helper builds on first use with a C compiler, pkg-config,
+and Wayland's scanner.
 
 ## River keys
 
 | Shortcut | Action |
 | --- | --- |
-| Super+T / Super+N / Super+Enter | Open Ghostty |
+| Super+T / Super+N / Super+Enter | Open Kitty |
 | Super+R / Super+E / Super+B | Fuzzel / Thunar / Zen |
 | Super+S / Super+D | Spotify / Vesktop |
 | Super+C | Toggle Bluetooth call mode using the installed SplinterDots helper |
@@ -137,7 +133,7 @@ under the profile's state directory. With this build, **Super+left-drag**
 moves tiled windows and snaps them back into the layout on release. If the
 dragged window is centered over another tile, it takes that tile’s place.
 **Super+right-drag** resizes tiled windows within the layout. Windows floated
-with **Super+Space** move and resize freely. The build requires Rust, Git, network
+with **Super+Space** move and resize freely. Floating windows stack above tiles and below fullscreen windows. The build requires Rust, Git, network
 access to GitHub and crates.io, and the rrwm build dependencies. Restart River
 to use the custom binary. Removing
 `${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin/rrwm-hover` restores

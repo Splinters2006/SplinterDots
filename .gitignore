@@ -1,6 +1,9 @@
 /config/zsh/local.zsh
-/config/ghostty/local.conf
+/config/kitty/local.conf
 /config/river/local.sh
 /config/river/background
 /bin/__pycache__/
 /config/river/natural-scroll
+/wallpapers/*
+!/wallpapers/README.md
+/config/river/input.toml

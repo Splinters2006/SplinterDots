@@ -3,7 +3,7 @@ position = "top"
 height = 34
 spacing = 6
 icon_size = 16
-clock_format = "%a %d %b  %H:%M"
+clock_format = "%H:%M"
 
 left = ["apps", "active_app"]
 center = ["clock"]

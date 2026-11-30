@@ -11,7 +11,8 @@ case "${1:-}" in
         exec zsh -i
         ;;
     terminal)
-        exec ghostty --config-default-files=false --config-file="$ARCH_DOTFILES_CONFIG/ghostty/config.ghostty"
+        export KITTY_CONFIG_DIRECTORY="$ARCH_DOTFILES_CONFIG/kitty"
+        exec kitty
         ;;
     customize)
         exec "$root/bin/customize"
@@ -25,7 +26,7 @@ case "${1:-}" in
             exit 1
         fi
         missing=()
-        for program in zsh fuzzel mako river rrwm swaylock swaybg; do
+        for program in zsh kitty fuzzel mako river rrwm swaylock swaybg; do
             command -v "$program" >/dev/null || missing+=("$program")
         done
         if (( ${#missing[@]} )); then
@@ -35,7 +36,7 @@ case "${1:-}" in
 
         export XDG_CONFIG_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/desktop-config"
         mkdir -p -- "$XDG_CONFIG_HOME"
-        for directory in ghostty fuzzel mako river swaylock; do
+        for directory in kitty fuzzel mako river swaylock; do
             link="$XDG_CONFIG_HOME/$directory"
             target="$ARCH_DOTFILES_CONFIG/$directory"
             if [[ -L "$link" && "$(readlink -- "$link")" == "$target" ]]; then
@@ -53,6 +54,8 @@ case "${1:-}" in
                 exit 1
             fi
         fi
+        cursor_size=$(python3 "$root/bin/input_config.py") || cursor_size=24
+        export XCURSOR_SIZE="$cursor_size"
         export XDG_CURRENT_DESKTOP=river XDG_SESSION_TYPE=wayland
         export ARCH_DOTFILES_RIVER_PID=$$
         exec river -c 'exec "$ARCH_DOTFILES_CONFIG/river/init"'

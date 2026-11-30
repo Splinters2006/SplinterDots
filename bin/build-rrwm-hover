@@ -127,6 +127,42 @@ if let Some(id) = state.snap_drag_window.take() {
     }
 }
 """, "    ")
+add_after(r"^([ \t]*)\w+::Seat\s*\{\s*id\s*\}\s*=>\s*\{[ \t]*$", "seat handler", """\
+if id.version() >= 2 {
+    let size = std::env::var("XCURSOR_SIZE").ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|size| (16..=64).contains(size))
+        .unwrap_or(24);
+    let theme = std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".into());
+    id.set_xcursor_theme(theme, size);
+}
+""", "    ")
+
+def render_layers(match):
+    lines = """\
+for tier in 0..3 {
+    let mut focused = None;
+    for window in &state.windows {
+        let layer = if window.is_fullscreen { 2 } else if window.is_floating { 1 } else { 0 };
+        if window.is_minimized || layer != tier {
+            continue;
+        }
+        if let Some(node) = &window.node {
+            if state.focused_window.as_ref() == Some(&window.id) {
+                focused = Some(node);
+            } else {
+                node.place_top();
+            }
+        }
+    }
+    if let Some(node) = focused {
+        node.place_top();
+    }
+}
+"""
+    return "\n".join(match[1] + line for line in lines.splitlines()) + "\n" + match[0]
+
+edit(r"^([ \t]*)proxy\.render_finish\(\);[ \t]*$", "render completion", render_layers)
 layout = source / "wm/layout.rs"
 layout.write_text(layout.read_text().rstrip() + "\n\n" + Path(sys.argv[2]).read_text())
 print("Enabled hover focus, snap-on-drop, and interactive tiled resizing.")

@@ -37,7 +37,7 @@ DEFAULTS = {
     "height": 34,
     "spacing": 6,
     "icon_size": 16,
-    "clock_format": "%a %d %b  %H:%M",
+    "clock_format": "%H:%M",
 }
 
 
@@ -74,6 +74,8 @@ def parse_settings(source):
         value = settings[key]
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f"Bar {key} must be between {low} and {high}.")
+    if settings["clock_format"] in ("%a %d %b  %H:%M", "%a %d %b  %I:%M %p"):
+        settings["clock_format"] = settings["clock_format"].removeprefix("%a %d %b  ")
     if not isinstance(settings["clock_format"], str):
         raise ValueError("Keep a clock format for the bar.")
 

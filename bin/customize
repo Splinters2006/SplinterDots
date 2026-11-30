@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import shlex
 import subprocess
 import tempfile
 import tomllib
@@ -12,11 +14,15 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, GLib, GObject, Gtk
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango
 
 from bar_config import DEFAULTS, WIDGETS, ZONES, custom_widgets, parse_settings
+from input_config import parse_pointer_settings
 
-CONFIG = Path(__file__).resolve().parents[1] / "config"
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "config"
+WALLPAPERS = ROOT / "wallpapers"
 
 
 def color(value):
@@ -258,7 +264,7 @@ def text_settings(keys, separator, section=None):
         for key, value in values.items():
             if not value:
                 raise ValueError("Fill in every field before saving.")
-            if key in ("background", "foreground", "cursor-color"):
+            if key in ("background", "foreground", "cursor"):
                 color(value)
             source = set_option(source, key, value, separator, section)
         return source
@@ -567,12 +573,24 @@ def notifications_save(source, values):
     return set_option(source, "max-visible", values["max-visible"], "=", "")
 
 
-def touchpad_load(source):
-    return {"enabled": source.strip() != "disabled"}
+def pointer_load(source):
+    legacy = CONFIG / "river/natural-scroll"
+    return parse_pointer_settings(source, legacy.read_text() if legacy.exists() else "")
 
 
-def touchpad_save(source, values):
-    return "enabled\n" if values["enabled"] else "disabled\n"
+def pointer_save(source, values):
+    numbers = {"mouse_speed": float, "touchpad_speed": float, "cursor_size": int}
+    settings = {key: numbers[key](value) if key in numbers else value for key, value in values.items()}
+    for key, value in settings.items():
+        encoded = json.dumps(value)
+        if key in tomllib.loads(source):
+            source = set_option(source, key, encoded, r"[ \t]*=[ \t]*", "")
+        else:
+            end = section_bounds(source, "")[1]
+            source = source[:end].rstrip() + f"\n{key} = {encoded}\n\n" + source[end:]
+    parse_pointer_settings(source)
+    return source
+
 
 
 def advanced_save(file, edited):
@@ -599,8 +617,8 @@ def build_advanced():
         "Local startup overrides": "river/local.sh",
         "Bar settings": "bar/settings.toml",
         "Bar stylesheet": "bar/style.css",
-        "Terminal": "ghostty/config.ghostty",
-        "Terminal overrides": "ghostty/local.conf",
+        "Terminal": "kitty/kitty.conf",
+        "Terminal overrides": "kitty/local.conf",
         "Launcher": "fuzzel/fuzzel.ini",
         "Notifications": "mako/config",
         "Lock screen": "swaylock/config",
@@ -664,6 +682,40 @@ def build_home(stack, pages):
     return Gtk.ScrolledWindow(vexpand=True, child=home)
 
 
+def wallpaper_files(directory):
+    extensions = {f".{extension.lower()}" for loader in GdkPixbuf.Pixbuf.get_formats()
+                  for extension in loader.get_extensions()}
+    return sorted((path for path in directory.iterdir()
+                   if not path.name.startswith(".") and path.is_file()
+                   and path.suffix.lower() in extensions), key=lambda path: path.name.casefold())
+
+
+def import_wallpaper(source, directory):
+    source = source.resolve()
+    if source.parent == directory.resolve():
+        return source
+    with source.open("rb") as original, tempfile.NamedTemporaryFile(dir=directory) as temporary:
+        shutil.copyfileobj(original, temporary)
+        temporary.flush()
+        target = directory / source.name
+        index = 2
+        while True:
+            try:
+                os.link(temporary.name, target)
+                return target
+            except FileExistsError:
+                target = directory / f"{source.stem} ({index}){source.suffix}"
+                index += 1
+
+
+def wallpaper_texture(path, width, height):
+    try:
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), width, height, True)
+        return Gdk.Texture.new_for_pixbuf(pixbuf)
+    except GLib.Error:
+        return Gdk.Texture.new_from_filename(str(path))
+
+
 def build_background(window):
     page = Page("Desktop background", "river/background", background_load, background_save,
                 "Saved. Your wallpaper will update automatically.",
@@ -681,25 +733,88 @@ def build_background(window):
 
     selection = Gtk.Label(xalign=0, wrap=True, hexpand=True)
     page.form.attach(selection, 0, 1, 2, 1)
-    browse = Gtk.Button(label="Choose wallpaper…")
+    browse = Gtk.Button(label="Import picture…")
     browse.add_css_class("suggested-action")
     clear = Gtk.Button(label="Use solid color")
     actions = Gtk.Box(spacing=8)
     actions.append(browse)
     actions.append(clear)
+    folder = Gtk.Button(label="Open wallpaper folder")
+    actions.append(folder)
     page.form.attach(actions, 0, 2, 2, 1)
 
-    page.field("color", "Solid color", picker=True, row=3)
+    gallery_label = Gtk.Label(label="Wallpaper collection", xalign=0)
+    gallery_label.add_css_class("heading")
+    page.form.attach(gallery_label, 0, 3, 2, 1)
+    gallery = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                          min_children_per_line=2, max_children_per_line=5, column_spacing=8, row_spacing=8)
+    page.form.attach(gallery, 0, 4, 2, 1)
+    empty = Gtk.Label(label="Import pictures or drop them into the wallpaper folder.", xalign=0, wrap=True)
+    empty.add_css_class("dim-label")
+    page.form.attach(empty, 0, 5, 2, 1)
+
+    page.field("color", "Solid color", picker=True, row=6)
     # Keep the selected path in the page's save model, without a path entry.
     image = Gtk.Entry()
     page.fields["image"] = image
+
+    WALLPAPERS.mkdir(exist_ok=True)
+    thumbnails = {}
+    refresh_timer = 0
+
+    def mark_selection(path):
+        for candidate, button in thumbnails.items():
+            if candidate == path:
+                button.add_css_class("suggested-action")
+            else:
+                button.remove_css_class("suggested-action")
+
+    def refresh_gallery():
+        nonlocal refresh_timer
+        refresh_timer = 0
+        while child := gallery.get_first_child():
+            gallery.remove(child)
+        thumbnails.clear()
+        for file in wallpaper_files(WALLPAPERS):
+            try:
+                texture = wallpaper_texture(file, 140, 80)
+            except GLib.Error:
+                continue
+            picture = Gtk.Picture(paintable=texture, content_fit=Gtk.ContentFit.COVER,
+                                  width_request=100, height_request=60)
+            name = Gtk.Label(label=file.stem, ellipsize=Pango.EllipsizeMode.END, max_width_chars=14)
+            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            tile.append(picture)
+            tile.append(name)
+            button = Gtk.Button(child=tile, tooltip_text=file.name)
+            button.connect("clicked", lambda _button, path=str(file): image.set_text(path))
+            thumbnails[str(file)] = button
+            gallery.append(button)
+        empty.set_visible(not thumbnails)
+        mark_selection(image.get_text())
+        return False
+
+    def folder_changed(*_):
+        nonlocal refresh_timer
+        if not refresh_timer:
+            refresh_timer = GLib.timeout_add(180, refresh_gallery)
+
+    monitor = Gio.File.new_for_path(str(WALLPAPERS)).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+    monitor.connect("changed", folder_changed)
+    page.wallpaper_monitor = monitor
+
+    def open_folder(_button):
+        try:
+            Gio.AppInfo.launch_default_for_uri(WALLPAPERS.as_uri(), None)
+        except GLib.Error as error:
+            page.status.set_text(error.message)
 
     def update_preview(_entry):
         path = image.get_text()
         texture = None
         if path:
             try:
-                texture = Gdk.Texture.new_from_filename(path)
+                texture = wallpaper_texture(path, 960, 540)
             except GLib.Error:
                 placeholder.set_text("Preview unavailable")
         else:
@@ -709,9 +824,10 @@ def build_background(window):
         selection.set_text(Path(path).name if path else "The solid color will be used.")
         selection.set_tooltip_text(path or None)
         clear.set_sensitive(bool(path))
+        mark_selection(path)
 
     def choose(_button):
-        picker = Gtk.Window(title="Choose a wallpaper", transient_for=window, modal=True,
+        picker = Gtk.Window(title="Import a wallpaper", transient_for=window, modal=True,
                             default_width=760, default_height=510)
         chooser = Gtk.FileChooserWidget(action=Gtk.FileChooserAction.OPEN, vexpand=True)
         image_filter = Gtk.FileFilter(name="Pictures")
@@ -737,7 +853,7 @@ def build_background(window):
         cancel = Gtk.Button(label="Cancel")
         cancel.connect("clicked", lambda _: picker.close())
         footer.append(cancel)
-        select = Gtk.Button(label="Choose wallpaper")
+        select = Gtk.Button(label="Import picture")
         select.add_css_class("suggested-action")
         footer.append(select)
         contents.append(footer)
@@ -749,11 +865,16 @@ def build_background(window):
                 message.set_text("Select an image file first.")
                 return
             try:
-                Gdk.Texture.new_from_filename(path)
+                wallpaper_texture(path, 960, 540)
+                imported = import_wallpaper(Path(path), WALLPAPERS)
             except GLib.Error:
                 message.set_text("This picture could not be opened. Try a PNG or JPEG.")
                 return
-            image.set_text(path)
+            except OSError as error:
+                message.set_text(f"Could not import this picture: {error.strerror}")
+                return
+            refresh_gallery()
+            image.set_text(str(imported))
             page.status.set_text("Selected. Use Save changes to keep this wallpaper.")
             picker.close()
 
@@ -765,52 +886,110 @@ def build_background(window):
     image.connect("changed", update_preview)
     clear.connect("clicked", lambda _: image.set_text(""))
     browse.connect("clicked", choose)
+    folder.connect("clicked", open_folder)
+    refresh_gallery()
     update_preview(image)
     return page
 
 
-EDITABLE_KEYBINDS = {
-    "Open apps": "fuzzel",
-    "Open files": "thunar",
-    "Open the browser": "zen-browser",
-    "Lock the screen": "swaylock",
-    "Open Dotfiles Home": "customize",
+BINDING_SECTIONS = {"keybindings": "Keyboard", "pointer": "Mouse", "resize": "Resize mode"}
+ACTIONS = {
+    "spawn": "Open an app or run a program",
+    "shell": "Run a shell command",
+    "focus": "Focus a window or workspace",
+    "move": "Move a window",
+    "close_focused": "Close the active window",
+    "toggle_fullscreen": "Toggle fullscreen",
+    "toggle_window_floating": "Toggle floating",
+    "move_interactive": "Drag a window",
+    "resize_interactive": "Resize a window with the mouse",
+    "reload_configuration": "Reload window settings",
+    "toggle_resize_mode": "Toggle resize mode",
 }
 
 
-def action_key(source, command):
-    keys = tomllib.loads(source)["keybindings"]["super"]
-    return next((key for key, binding in keys.items()
-                 if isinstance(binding, dict) and binding.get("action") == "spawn"
-                 and binding.get("args") == [command]), None)
+def binding_rows(data, prefix=()):
+    for key, value in data.items():
+        if isinstance(value, list) or (isinstance(value, dict) and isinstance(value.get("action"), str)):
+            yield prefix, key, value
+        elif isinstance(value, dict):
+            yield from binding_rows(value, prefix + (key,))
 
 
-def update_keybind(source, command, key):
-    key = key.strip().lower()
-    aliases = {"space": "space", "enter": "Return", "return": "Return", "tab": "Tab",
-               "escape": "Escape", "left": "Left", "right": "Right", "up": "Up", "down": "Down"}
-    if key in aliases:
-        key = aliases[key]
-    elif re.fullmatch(r"f(?:[1-9]|1[0-2])", key):
-        key = key.upper()
-    elif not re.fullmatch(r"[a-z0-9]", key):
-        raise ValueError("Enter one key, like R, F8, or Enter. Super is already included.")
-    current = action_key(source, command)
-    if current is None:
-        raise ValueError("This action is no longer configured under Super in rrwm.")
-    keys = tomllib.loads(source)["keybindings"]["super"]
-    if key.casefold() == current.casefold():
-        return source, current
-    if any(existing.casefold() == key.casefold() for existing in keys):
-        raise ValueError(f"Super + {key.upper()} is already assigned. Choose another key.")
-    start, end = section_bounds(source, "keybindings.super")
-    changed, count = re.subn(rf"(?m)^([ \t]*){re.escape(current)}(?=[ \t]*=)",
-                             lambda match: match[1] + key, source[start:end], count=1)
-    if count != 1:
-        raise ValueError("This binding uses a format that can be edited in Advanced.")
-    result = source[:start] + changed + source[end:]
-    bindings_save(source, result)
-    return result, key
+def binding_path(text):
+    modifiers = [word for word in re.split(r"[+_ ]+", text.strip().lower()) if word]
+    aliases = {"control": "ctrl", "win": "super", "logo": "super"}
+    modifiers = [aliases.get(word, word) for word in modifiers]
+    if set(modifiers) - {"ctrl", "alt", "shift", "super", "none"}:
+        raise ValueError("Use Super, Ctrl, Alt, or Shift, joined with +. Leave it blank for no modifier.")
+    if "none" in modifiers and len(modifiers) > 1:
+        raise ValueError("None can only be used on its own.")
+    return tuple(word for word in ("super", "ctrl", "alt", "shift") if word in modifiers)
+
+
+def toml_value(value):
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{json.dumps(key)} = {toml_value(item)}" for key, item in value.items()) + " }"
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_value(item) for item in value) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def update_binding(source, previous=None, current=None):
+    settings = tomllib.loads(source)
+    tables = {section: settings.get(section, {}) for section in BINDING_SECTIONS}
+    changed = set()
+    if previous:
+        section, groups, key = previous
+        table = tables[section]
+        for group in groups:
+            table = table[group]
+        del table[key]
+        changed.add(section)
+    if current:
+        section, modifiers, key, value = current
+        mods = binding_path(modifiers)
+        key = key.strip()
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", key):
+            raise ValueError("Enter a key like T, F8, Return, or BTN_LEFT.")
+        if len(key) == 1 and key.isalpha():
+            key = key.lower()
+        table = tables[section]
+        for groups, existing, _binding in binding_rows(table):
+            if binding_path("+".join(groups)) == mods and existing.casefold() == key.casefold():
+                raise ValueError("That key combination is already assigned.")
+        if mods:
+            table = table.setdefault("+".join(mods), {})
+        values = value if isinstance(value, list) else [value]
+        if not values or any(not isinstance(item, dict) or not isinstance(item.get("action"), str)
+                             or not item["action"].strip() for item in values):
+            raise ValueError("Choose an action for this keybind.")
+        table[key] = value
+        changed.add(section)
+
+    headers = list(re.finditer(r"(?m)^[ \t]*\[([^\n\]]+)\][^\n]*\n?", source))
+    for index in reversed(range(len(headers))):
+        header = headers[index]
+        if header[1].split(".")[0].strip('"') in changed:
+            end = headers[index + 1].start() if index + 1 < len(headers) else len(source)
+            source = source[:header.start()] + source[end:]
+
+    def write_table(path, values):
+        block = "[" + ".".join(json.dumps(part) for part in path) + "]\n"
+        nested = []
+        for key, value in values.items():
+            if isinstance(value, dict) and "action" not in value:
+                if value:
+                    nested.append(write_table(path + (key,), value))
+            else:
+                block += f"{json.dumps(key)} = {toml_value(value)}\n"
+        return block + "".join("\n" + item for item in nested)
+
+    for section in BINDING_SECTIONS:
+        if section in changed:
+            source = source.rstrip() + "\n\n" + write_table((section,), tables[section])
+    tomllib.loads(source)
+    return source
 
 
 def build_keybinds(window, stack):
@@ -819,9 +998,13 @@ def build_keybinds(window, stack):
     title = Gtk.Label(label="Keybinds", xalign=0)
     title.add_css_class("title-1")
     outer.append(title)
-    hint = Gtk.Label(label="Hold Super (the Windows key) along with the key shown here.", xalign=0, wrap=True)
-    hint.add_css_class("dim-label")
-    outer.append(hint)
+    tools = Gtk.Box(spacing=8)
+    search = Gtk.SearchEntry(placeholder_text="Search keybinds…", hexpand=True)
+    tools.append(search)
+    add = Gtk.Button(label="Add keybind")
+    add.add_css_class("suggested-action")
+    tools.append(add)
+    outer.append(tools)
     rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
     rows.add_css_class("boxed-list")
     outer.append(Gtk.ScrolledWindow(vexpand=True, child=rows))
@@ -829,72 +1012,119 @@ def build_keybinds(window, stack):
     status = Gtk.Label(xalign=0, wrap=True)
     outer.append(status)
 
-    def edit_keybind(action, command, key_label):
-        editor = Gtk.Window(title=action, modal=True, transient_for=window, default_width=370)
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                       margin_top=16, margin_bottom=16, margin_start=16, margin_end=16)
-        body.append(Gtk.Label(label="Use Super plus this key", xalign=0))
-        entry = Gtk.Entry(placeholder_text="Example: R or F8")
-        body.append(entry)
-        error = Gtk.Label(xalign=0, wrap=True)
-        body.append(error)
-        save = Gtk.Button(label="Save keybind", halign=Gtk.Align.END)
-        save.add_css_class("suggested-action")
-        body.append(save)
-
-        def apply(_widget):
-            try:
-                source = path.read_text()
-                updated, key = update_keybind(source, command, entry.get_text())
-                if updated != source:
-                    atomic_write(path, updated)
-            except (OSError, ValueError, KeyError) as exc:
-                error.set_text(str(exc))
-                return
-            key_label.set_text(f"Super + {key.upper()}")
-            status.set_text("Saved. Press Super+Shift+R to apply the new keybind.")
-            editor.close()
-
-        save.connect("clicked", apply)
-        entry.connect("activate", apply)
-        editor.set_child(body)
-        editor.present()
-        entry.grab_focus()
-
-    editable = {}
-    for action, command in EDITABLE_KEYBINDS.items():
-        row = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
-        row.append(Gtk.Label(label=action, xalign=0, hexpand=True))
-        current = Gtk.Label()
-        row.append(current)
-        edit = Gtk.Button(label="Edit")
-        edit.connect("clicked", lambda _button, a=action, c=command, k=current: edit_keybind(a, c, k))
-        row.append(edit)
-        rows.append(row)
-        editable[command] = (current, edit)
-
     def refresh(*_):
+        while child := rows.get_first_child():
+            rows.remove(child)
         try:
             source = path.read_text()
-            for command, (label, button) in editable.items():
-                key = action_key(source, command)
-                label.set_text(f"Super + {key.upper()}" if key else "Unassigned")
-                button.set_sensitive(key is not None)
-        except (OSError, ValueError, KeyError) as error:
+            data = tomllib.loads(source)
+        except (OSError, ValueError) as error:
             status.set_text(str(error))
+            return
+        for kind, label in BINDING_SECTIONS.items():
+            for groups, key, value in binding_rows(data.get(kind, {})):
+                action = ACTIONS.get(value["action"], value["action"].replace("_", " ").capitalize()) if isinstance(value, dict) else "Multiple actions"
+                detail = " ".join(value.get("args", [])) if isinstance(value, dict) else ""
+                chord = " + ".join([group.title() for group in re.split(r"[+_]", "+".join(groups)) if group and group != "none"] + [key.upper()])
+                row = Gtk.Box(spacing=10, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
+                display = Gtk.Label(label=action + (f" · {detail}" if detail else ""), xalign=0, hexpand=True, wrap=True)
+                row.append(display)
+                row.append(Gtk.Label(label=f"{label}: {chord}"))
+                edit = Gtk.Button(label="Edit")
+                edit.connect("clicked", lambda _button, old=(kind, groups, key), val=value: open_editor(old, val))
+                row.append(edit)
+                rows.append(row)
+        rows.invalidate_filter()
 
+    def filter_row(record):
+        box = record.get_child()
+        text = box.get_first_child().get_text() + " " + box.get_first_child().get_next_sibling().get_text()
+        return search.get_text().strip().casefold() in text.casefold()
+
+    def open_editor(previous=None, initial=None):
+        editor = Gtk.Window(title="Edit keybind" if previous else "Add keybind",
+                            modal=True, transient_for=window, default_width=440)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                       margin_top=16, margin_bottom=16, margin_start=16, margin_end=16)
+        kind = Gtk.DropDown.new_from_strings(list(BINDING_SECTIONS.values()))
+        modifiers = Gtk.Entry(text="+".join(previous[1]) if previous else "super")
+        key = Gtk.Entry(text=previous[2] if previous else "", placeholder_text="T, F8, Return, or BTN_LEFT")
+        current = initial if isinstance(initial, dict) else {}
+        actions = ACTIONS.copy()
+        identity = current.get("action", "spawn")
+        actions.setdefault(identity, identity.replace("_", " ").capitalize())
+        action = Gtk.DropDown.new_from_strings(list(actions.values()))
+        action.set_selected(list(actions).index(identity))
+        args = Gtk.Entry(text=current.get("cmd", "") if identity == "shell" else shlex.join(current.get("args", [])),
+                         placeholder_text="Optional, for example: kitty or left")
+        if previous:
+            kind.set_selected(list(BINDING_SECTIONS).index(previous[0]))
+        for label, control in (("Input", kind), ("Modifier keys", modifiers), ("Key or mouse button", key),
+                               ("Action", action), ("Program, command, or arguments", args)):
+            lead = Gtk.Label(label=label, xalign=0)
+            lead.set_mnemonic_widget(control)
+            body.append(lead)
+            body.append(control)
+        raw = Gtk.Entry(text=toml_value(initial) if initial is not None else "")
+        advanced = Gtk.Expander(label="Edit action details or multiple actions directly", child=raw)
+        advanced.set_expanded(isinstance(initial, list))
+        body.append(advanced)
+        message = Gtk.Label(wrap=True, xalign=0)
+        body.append(message)
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        save = Gtk.Button(label="Save keybind")
+        save.add_css_class("suggested-action")
+        buttons.append(save)
+
+        def write(remove=False):
+            try:
+                source = path.read_text()
+                if previous:
+                    group, modifiers_path, original = previous
+                    rows_in_file = binding_rows(tomllib.loads(source).get(group, {}))
+                    if not any(chord == modifiers_path and name == original and value == initial
+                               for chord, name, value in rows_in_file):
+                        raise ValueError("This keybind changed on disk. Close the editor and try again.")
+                new = None
+                if not remove:
+                    if advanced.get_expanded():
+                        value = tomllib.loads("action = " + raw.get_text())["action"]
+                    else:
+                        command = list(actions)[action.get_selected()]
+                        value = dict(current, action=command)
+                        value.pop("args", None)
+                        value.pop("cmd", None)
+                        if command == "shell":
+                            value["cmd"] = args.get_text().strip()
+                            if not value["cmd"]:
+                                raise ValueError("Enter the command to run.")
+                        elif args.get_text().strip():
+                            value["args"] = shlex.split(args.get_text())
+                        if command == "spawn" and not value.get("args"):
+                            raise ValueError("Enter the program to open.")
+                    new = (list(BINDING_SECTIONS)[kind.get_selected()], modifiers.get_text(), key.get_text(), value)
+                atomic_write(path, update_binding(source, previous, new))
+            except (OSError, ValueError, KeyError) as error:
+                message.set_text(str(error))
+                return
+            editor.close()
+            refresh()
+            status.set_text("Saved. Press Super+Shift+R to apply the new keybinds, or sign out and back in.")
+
+        save.connect("clicked", lambda _: write())
+        if previous:
+            remove = Gtk.Button(label="Remove")
+            remove.connect("clicked", lambda _: write(remove=True))
+            buttons.prepend(remove)
+        body.append(buttons)
+        editor.set_child(body)
+        editor.present()
+
+    add.connect("clicked", lambda _: open_editor())
+    rows.set_filter_func(filter_row)
+    search.connect("search-changed", lambda _: rows.invalidate_filter())
     stack.connect("notify::visible-child-name", refresh)
     refresh()
-
-    for action, binding in (
-        ("Open a terminal", "Super + T"), ("Close a window", "Super + Q"),
-        ("Switch workspace", "Super + 1–9"), ("Move a window", "Super + left-drag"),
-        ("Resize a window", "Super + right-drag"), ("Take a screenshot", "Super + Shift + S"),
-    ):
-        row = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
-        row.append(Gtk.Label(label=action, xalign=0, hexpand=True))
-        row.append(Gtk.Label(label=binding, xalign=1))
-        rows.append(row)
     advanced = Gtk.Button(label="Open advanced keybind editor", halign=Gtk.Align.START)
     advanced.connect("clicked", lambda _: stack.set_visible_child_name("advanced"))
     outer.append(advanced)
@@ -935,17 +1165,16 @@ def build_window(app):
 
     background = build_background(window)
 
-    load, save = text_settings(("font-family", "font-size", "window-padding-x", "window-padding-y",
-                                "background", "foreground", "cursor-color"), r"[ \t]*=[ \t]*")
-    terminal = Page("Ghostty terminal", "ghostty/config.ghostty", load, save,
-                    "Saved. Open a new Ghostty window to see the changes.")
-    terminal.field("font-family", "Font family")
-    terminal.field("font-size", "Font size", (6, 48, 0.5)).set_digits(1)
-    terminal.field("window-padding-x", "Horizontal padding", (0, 40, 1))
-    terminal.field("window-padding-y", "Vertical padding", (0, 40, 1))
+    load, save = text_settings(("font_family", "font_size", "window_padding_width",
+                                "background", "foreground", "cursor"), r"[ \t]+")
+    terminal = Page("Kitty terminal", "kitty/kitty.conf", load, save,
+                    "Saved. Open a new Kitty window to see the changes.")
+    terminal.field("font_family", "Font family")
+    terminal.field("font_size", "Font size", (6, 48, 0.5)).set_digits(1)
+    terminal.field("window_padding_width", "Padding (px)", (0, 40, 1))
     terminal.field("background", "Background color", picker=True)
     terminal.field("foreground", "Text color", picker=True)
-    terminal.field("cursor-color", "Cursor color", picker=True)
+    terminal.field("cursor", "Cursor color", picker=True)
 
     load, save = text_settings(("font", "width", "lines"), r"\s*=\s*", "main")
     launcher = Page("Fuzzel launcher", "fuzzel/fuzzel.ini", load, save,
@@ -961,8 +1190,6 @@ def build_window(app):
     bar.field("position", "Screen edge", options={"top": "Top", "bottom": "Bottom"})
     bar.field("height", "Height (px)", (30, 96, 1))
     clock_options = {
-        "%a %d %b  %H:%M": "Date and 24-hour time",
-        "%a %d %b  %I:%M %p": "Date and 12-hour time",
         "%H:%M": "24-hour time only",
         "%I:%M %p": "12-hour time only",
     }
@@ -977,10 +1204,15 @@ def build_window(app):
     bar.form.attach(arrangement, 0, row + 1, 2, 1)
     bar.fields["widgets"] = arrangement
 
-    touchpad = Page("Touchpad", "river/natural-scroll", touchpad_load, touchpad_save,
-                   "Saved. Scroll direction changes the next time you sign in.",
-                   description="With natural scrolling, the page follows the motion of your fingers.")
-    touchpad.field("enabled", "Natural scrolling", switch=True)
+    touchpad = Page("Mouse and touchpad", "river/input.toml", pointer_load, pointer_save,
+                   "Saved. Motion and scrolling update automatically. Pointer size applies next sign-in.",
+                   description="Use 0 for normal speed, lower values for slower motion, and higher values for faster motion.")
+    touchpad.field("mouse_speed", "Mouse sensitivity", (-1, 1, 0.05)).set_digits(2)
+    touchpad.field("mouse_accel", "Mouse acceleration", switch=True)
+    touchpad.field("mouse_scroll", "Reverse mouse-wheel scrolling", switch=True)
+    touchpad.field("touchpad_speed", "Touchpad sensitivity", (-1, 1, 0.05)).set_digits(2)
+    touchpad.field("touchpad_scroll", "Natural touchpad scrolling", switch=True)
+    touchpad.field("cursor_size", "Pointer size (px)", (16, 64, 2))
 
     keybinds = build_keybinds(window, stack)
 
@@ -995,7 +1227,7 @@ def build_window(app):
         ("Background", background.widget, "Pick a wallpaper or a solid color", "preferences-desktop-wallpaper-symbolic"),
         ("Status bar", bar.widget, "Choose the bar’s position and what appears on it", "view-more-horizontal-symbolic"),
         ("Windows", desktop.widget, "Change spacing, animations, and keyboard layout", "view-dual-symbolic"),
-        ("Touchpad", touchpad.widget, "Change the direction of two-finger scrolling", "input-touchpad-symbolic"),
+        ("Mouse and touchpad", touchpad.widget, "Change sensitivity, scrolling, acceleration, and pointer size", "input-touchpad-symbolic"),
         ("Keybinds", keybinds, "Find and edit the keys for common actions", "preferences-desktop-keyboard-shortcuts-symbolic"),
         ("Terminal", terminal.widget, "Pick colors and adjust the font size", "utilities-terminal-symbolic"),
         ("Launcher", launcher.widget, "Change how the app picker looks", "view-app-grid-symbolic"),
