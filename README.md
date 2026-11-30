@@ -84,3 +84,12 @@ local files.
 The tools shortcut jumps to workspace 10. rrwm has no documented equivalent for
 Hyprland's pin action on Super+Shift+T, or for its per-binding lock and
 repeat flags on the laptop keys.
+
+## Hover focus
+
+`./bin/build-rrwm-hover` builds rrwm v0.1.3 with hover focus and installs it
+under the profile's state directory. The build requires Rust, Git, network
+access to GitHub and crates.io, and the rrwm build dependencies. Restart River
+to use the custom binary. Removing
+`${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin/rrwm-hover` restores
+the packaged rrwm on the next session.

@@ -22,7 +22,11 @@ else
 fi
 mako &
 kitty &
-if rrwm; then
+rrwm_command="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin/rrwm-hover"
+if [[ ! -x "$rrwm_command" ]]; then
+    rrwm_command=rrwm
+fi
+if "$rrwm_command"; then
     status=0
 else
     status=$?

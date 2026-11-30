@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+destination="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin"
+checkout=$(mktemp -d)
+trap 'rm -rf -- "$checkout"' EXIT
+
+git clone --depth 1 --branch v0.1.3 https://github.com/cap153/rrwm.git "$checkout"
+git -C "$checkout" apply "$root/patches/rrwm-hover-focus.patch"
+cargo build --release --locked --manifest-path "$checkout/Cargo.toml"
+"$checkout/target/release/rrwm" --help >/dev/null
+
+mkdir -p "$destination"
+staged=$(mktemp "$destination/.rrwm-hover.XXXXXXXX")
+trap 'rm -f -- "$staged"; rm -rf -- "$checkout"' EXIT
+install -m755 "$checkout/target/release/rrwm" "$staged"
+mv -T -- "$staged" "$destination/rrwm-hover"
+printf '%s\n' 'Hover-focus rrwm is installed. Restart the River session to use it.'
