@@ -5,6 +5,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+from queue import Empty, Queue
 import shutil
 import shlex
 import socket
@@ -13,6 +14,7 @@ from threading import Thread
 from time import sleep
 
 from bar_config import ZONES, parse_settings
+from bar_system import network_status, performance_status, system_status
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config/bar"
@@ -27,7 +29,10 @@ def active_app(line):
     tooltip = packet.get("tooltip", "") if isinstance(packet, dict) else ""
     if not isinstance(tooltip, str):
         return ""
-    return tooltip.removeprefix("Focus: ").strip()
+    name = tooltip.removeprefix("Focus: ").strip()
+    if name.casefold() == "local.archdotfiles.customize":
+        return "Dotfiles Home"
+    return name
 
 
 def follow_rrwm(display, update):
@@ -103,49 +108,40 @@ def volume_status(sink=AUDIO_SINK):
         return "", ""
 
 
-def system_status(widget, cpu_previous):
-    if widget == "cpu":
-        with Path("/proc/stat").open() as stream:
-            fields = list(map(int, stream.readline().split()[1:9]))
-        sample = (sum(fields), sum(fields[3:5]))
-        if cpu_previous:
-            elapsed = sample[0] - cpu_previous[0]
-            idle = sample[1] - cpu_previous[1]
-            percent = round(100 * (1 - idle / elapsed)) if elapsed > 0 else 0
-            label = f"CPU {min(100, max(0, percent))}%"
-        else:
-            label = ""
-        cpu_previous[:] = sample
-        return label
-    if widget == "memory":
-        values = {}
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            name, _, value = line.partition(":")
-            if name in ("MemTotal", "MemAvailable"):
-                values[name] = int(value.split()[0])
-        return f'RAM {100 - round(values["MemAvailable"] * 100 / values["MemTotal"])}%'
-    if widget == "storage":
-        drive = shutil.disk_usage(Path.home())
-        return f"Free {drive.free / (1024 ** 3):.1f} GiB"
-    if widget == "uptime":
-        minutes = int(float(Path("/proc/uptime").read_text().split()[0])) // 60
-        return f"Up {minutes // 60}h {minutes % 60:02d}m"
-    if widget == "brightness":
-        for entry in sorted(Path("/sys/class/backlight").glob("*")):
-            current = int((entry / "brightness").read_text())
-            maximum = int((entry / "max_brightness").read_text())
-            if maximum > 0:
-                return f"Light {round(current * 100 / maximum)}%"
-        return ""
-    if widget == "network":
-        with Path("/proc/net/route").open() as stream:
-            next(stream, None)
-            for line in stream:
-                fields = line.split()
-                if len(fields) >= 4 and fields[1] == "00000000" and int(fields[3], 16) & 1:
-                    return fields[0]
-        return "No default route"
-    raise ValueError(f"Unknown status widget: {widget}")
+def marquee_position(elapsed, overflow):
+    if overflow <= 0:
+        return 0
+    travel = max(0.65, overflow / 28)
+    pause = 1.1
+    phase = elapsed % (2 * (travel + pause))
+    progress = min(1, max(0, (phase - pause) / travel))
+    if phase >= 2 * pause + travel:
+        progress = 1 - min(1, (phase - 2 * pause - travel) / travel)
+    return overflow * progress * progress * (3 - 2 * progress)
+
+
+def control_updates(read, commands, interval):
+    while True:
+        yield read()
+        try:
+            command = commands.get(timeout=interval)
+        except Empty:
+            continue
+        if command:
+            try:
+                subprocess.run(command, timeout=2, check=True, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+
+def audio_step(sink, dy):
+    amount = "5%+" if dy < 0 else "5%-"
+    return ["wpctl", "set-volume", "--limit", "1", sink, amount]
+
+
+def brightness_command(amount):
+    return ["brightnessctl", "--class=backlight", "--min-value=1", "set", amount]
 
 
 def main():
@@ -162,7 +158,7 @@ def main():
         gi.require_version("Gtk", "4.0")
         gi.require_version("Gdk", "4.0")
         gi.require_version("Gtk4LayerShell", "1.0")
-        from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell, Pango
+        from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell
     except (ImportError, OSError, ValueError) as error:
         raise SystemExit(f"River bar needs gtk4-layer-shell and python-gobject. {error}") from error
 
@@ -234,35 +230,174 @@ def main():
             "memory": "applications-system-symbolic",
             "storage": "drive-harddisk-symbolic",
             "uptime": "preferences-system-time-symbolic",
-            "brightness": "display-brightness-symbolic",
-            "network": "network-wired-symbolic",
         }
 
-        def status_widget(icon, read, interval, *, command=None, title=None, background=False):
-            row, image, text = item("", icon, bubble=command is None)
-            widget = button(row, title, command) if command else row
-            if title and command is None:
-                widget.set_tooltip_text(title)
-            widget.set_visible(False)
+        def status_widget(icon, read, interval):
+            row, image, text = item("", icon, bubble=True)
+            row.set_visible(False)
 
-            def update(label, icon_name):
+            def tick():
+                label, current_icon = read()
                 text.set_text(label)
-                image.set_from_icon_name(icon_name or icon)
-                widget.set_visible(bool(label))
+                image.set_from_icon_name(current_icon or icon)
+                row.set_visible(bool(label))
+                return True
 
-            if background:
-                def poll():
-                    while True:
-                        GLib.idle_add(update, *read())
-                        sleep(interval)
-                Thread(target=poll, daemon=True).start()
+            tick()
+            GLib.timeout_add_seconds(interval, tick)
+            return row
+
+        def active_app_widget():
+            row, _, _ = item(None, "application-x-executable-symbolic", bubble=True)
+            row.add_css_class("active-app")
+            row.set_visible(False)
+            maximum = settings["active_app_width"]
+            label = Gtk.Label(xalign=0, halign=Gtk.Align.START)
+            viewport = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
+                                          vscrollbar_policy=Gtk.PolicyType.NEVER,
+                                          max_content_width=maximum, child=label)
+            row.append(viewport)
+            adjustment = viewport.get_hadjustment()
+            frame_start = None
+            animation = 0
+
+            def animate(_widget, clock):
+                nonlocal frame_start
+                current = clock.get_frame_time()
+                if frame_start is None:
+                    frame_start = current
+                overflow = adjustment.get_upper() - adjustment.get_page_size()
+                adjustment.set_value(marquee_position((current - frame_start) / 1_000_000, overflow))
+                return True
+
+            def reset(*_):
+                nonlocal frame_start, animation
+                frame_start = None
+                adjustment.set_value(0)
+                overflow = adjustment.get_upper() - adjustment.get_page_size()
+                if overflow > 1 and not animation:
+                    animation = viewport.add_tick_callback(animate)
+                elif overflow <= 1 and animation:
+                    viewport.remove_tick_callback(animation)
+                    animation = 0
+
+            adjustment.connect("changed", reset)
+
+            def set_active(active):
+                if label.get_text() == active:
+                    return
+                label.set_text(active)
+                natural = label.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
+                viewport.set_min_content_width(min(maximum, natural))
+                row.set_tooltip_text(active or None)
+                row.set_visible(bool(active))
+                reset()
+
+            Thread(target=follow_rrwm, args=(os.environ["WAYLAND_DISPLAY"],
+                   lambda active: GLib.idle_add(set_active, active)), daemon=True).start()
+            return row
+
+        def watched_widget(icon, read, interval, tooltip=None, click=None, scroll=None, sync=None):
+            content, image, text = item("", icon, bubble=click is None)
+            if click:
+                widget = Gtk.Button(child=content, tooltip_text=tooltip)
+                widget.add_css_class("bubble")
             else:
-                def tick():
-                    update(*read())
+                widget = content
+                widget.set_tooltip_text(tooltip)
+            widget.set_visible(False)
+            pending = Queue()
+
+            if click:
+                widget.connect("clicked", lambda _: click(widget, pending))
+            if scroll:
+                controller = Gtk.EventControllerScroll(
+                    flags=Gtk.EventControllerScrollFlags.VERTICAL | Gtk.EventControllerScrollFlags.DISCRETE
+                )
+
+                def on_scroll(_controller, _dx, dy):
+                    if not dy:
+                        return False
+                    pending.put(scroll(dy))
                     return True
-                tick()
-                GLib.timeout_add_seconds(interval, tick)
+
+                controller.connect("scroll", on_scroll)
+                widget.add_controller(controller)
+
+            def update(label, current_icon):
+                text.set_text(label)
+                image.set_from_icon_name(current_icon or icon)
+                widget.set_visible(bool(label))
+                if sync and label:
+                    sync(label)
+
+            def monitor():
+                for reading in control_updates(read, pending, interval):
+                    GLib.idle_add(update, *reading)
+
+            Thread(target=monitor, daemon=True).start()
             return widget
+
+        def brightness_widget():
+            icon = "display-brightness-symbolic"
+            if not shutil.which("brightnessctl"):
+                return status_widget(icon, lambda: read_system("brightness", []), 5)
+            level = 50
+            pending_change = 0
+            popover = Gtk.Popover(position=Gtk.PositionType.BOTTOM if settings["position"] == "top"
+                                  else Gtk.PositionType.TOP)
+            slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 100, 1)
+            slider.set_size_request(200, -1)
+            slider.set_draw_value(True)
+            slider.set_tooltip_text("Screen brightness (%)")
+            popover.set_child(slider)
+
+            def sync(label):
+                nonlocal level
+                level = round(float(label.split()[1].rstrip("%")))
+                if not pending_change:
+                    slider.handler_block(slider_handler)
+                    slider.set_value(level)
+                    slider.handler_unblock(slider_handler)
+
+            def change(_slider):
+                nonlocal pending_change
+                if pending_change:
+                    GLib.source_remove(pending_change)
+
+                def set_level():
+                    nonlocal pending_change
+                    pending_change = 0
+                    commands_queue.put(brightness_command(f"{round(slider.get_value())}%"))
+                    return False
+
+                pending_change = GLib.timeout_add(70, set_level)
+
+            # Save the command queue on first click; the slider only emits after opening.
+            commands_queue = None
+
+            def open_slider(widget, commands):
+                nonlocal commands_queue
+                commands_queue = commands
+                slider.handler_block(slider_handler)
+                slider.set_value(level)
+                slider.handler_unblock(slider_handler)
+                if popover.get_parent() is None:
+                    popover.set_parent(widget)
+                commands.put(None)
+                popover.popup()
+
+            slider_handler = slider.connect("value-changed", change)
+            return watched_widget(icon, lambda: read_system("brightness", []), 5,
+                                  tooltip="Click for brightness slider. Scroll to adjust.",
+                                  click=open_slider, scroll=lambda dy: brightness_command("+5%" if dy < 0 else "5%-"),
+                                  sync=sync)
+
+        def read_system(name, previous):
+            try:
+                return system_status(name, previous), None
+            except (OSError, ValueError, IndexError, KeyError, ZeroDivisionError):
+                return "", None
 
         def make_widget(name):
             if name in settings["custom"]:
@@ -282,18 +417,23 @@ def main():
                 return widget
 
             if name == "active_app":
-                row, _, label = item("", "application-x-executable-symbolic", bubble=True,
-                                     xalign=0, max_width_chars=24, ellipsize=Pango.EllipsizeMode.END)
-                row.add_css_class("active-app")
-                row.set_visible(False)
-
-                def set_active(active):
-                    label.set_text(active)
-                    row.set_visible(bool(active))
-
-                Thread(target=follow_rrwm, args=(os.environ["WAYLAND_DISPLAY"],
-                       lambda active: GLib.idle_add(set_active, active)), daemon=True).start()
-                return row
+                return active_app_widget()
+            if name == "network":
+                if shutil.which("nmtui"):
+                    def open_network(_widget, pending):
+                        spawn(["kitty", "nmtui"])
+                        pending.put(None)
+                    return watched_widget("network-wired-symbolic", network_status, 8,
+                                          tooltip="Open network settings", click=open_network)
+                return watched_widget("network-wired-symbolic", network_status, 8)
+            if name == "brightness":
+                return brightness_widget()
+            if name == "performance":
+                previous = []
+                metrics = settings["performance_metrics"]
+                icon = "applications-system-symbolic"
+                return watched_widget(icon, lambda: (performance_status(metrics, previous), icon), 3,
+                                      tooltip="Performance monitor")
 
             if name in ("clock", "date"):
                 pattern = settings["clock_format"] if name == "clock" else "%a %d %b"
@@ -309,19 +449,17 @@ def main():
                 if not shutil.which("wpctl"):
                     return None
                 sink = AUDIO_SINK if name == "volume" else "@DEFAULT_AUDIO_SOURCE@"
-                title = "Toggle speaker mute" if name == "volume" else "Toggle microphone mute"
-                return status_widget("audio-volume-muted-symbolic", lambda: volume_status(sink), 3,
-                                     command=["wpctl", "set-mute", sink, "toggle"], title=title, background=True)
+                title = "Speaker" if name == "volume" else "Microphone"
+                return watched_widget(
+                    "audio-volume-muted-symbolic", lambda: volume_status(sink), 3,
+                    tooltip=f"{title}: click to mute or unmute. Scroll to adjust.",
+                    click=lambda _widget, pending: pending.put(["wpctl", "set-mute", sink, "toggle"]),
+                    scroll=lambda dy: audio_step(sink, dy),
+                )
 
             previous = []
-
-            def read_system():
-                try:
-                    return system_status(name, previous), None
-                except (OSError, ValueError, IndexError, KeyError, ZeroDivisionError):
-                    return "", None
-
-            return status_widget(status_icons[name], read_system, 5 if name in ("cpu", "brightness") else 20)
+            return status_widget(status_icons[name], lambda: read_system(name, previous),
+                                 5 if name == "cpu" else 20)
 
         groups = {}
         for zone in ZONES:

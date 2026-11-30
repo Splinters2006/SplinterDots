@@ -14,7 +14,8 @@ WIDGETS = {
     "battery": "Battery",
     "brightness": "Screen brightness",
     "bluetooth": "Bluetooth",
-    "network": "Network interface",
+    "network": "Network name",
+    "performance": "Performance monitor",
     "cpu": "CPU usage",
     "memory": "Memory usage",
     "storage": "Home disk space",
@@ -25,6 +26,16 @@ WIDGETS = {
     "screenshot": "Take a screenshot",
     "lock": "Lock screen",
     "settings": "Dotfiles Home",
+}
+PERFORMANCE_METRICS = {
+    "cpu": "CPU usage",
+    "temperature": "CPU temperature",
+    "memory": "Memory usage",
+    "storage": "Home disk space",
+    "gpu": "GPU usage",
+    "gpu_temperature": "GPU temperature",
+    "load": "System load",
+    "uptime": "Uptime",
 }
 DEFAULT_LAYOUT = {
     "left": ["apps", "active_app"],
@@ -37,6 +48,8 @@ DEFAULTS = {
     "height": 34,
     "spacing": 6,
     "icon_size": 16,
+    "active_app_width": 160,
+    "performance_metrics": ["cpu", "temperature", "memory"],
     "clock_format": "%H:%M",
 }
 
@@ -70,7 +83,8 @@ def parse_settings(source):
         raise ValueError("The bar’s enabled setting must be true or false.")
     if settings["position"] not in ("top", "bottom"):
         raise ValueError("Bar position must be top or bottom.")
-    for key, low, high in (("height", 30, 96), ("spacing", 0, 24), ("icon_size", 12, 32)):
+    for key, low, high in (("height", 30, 96), ("spacing", 0, 24), ("icon_size", 12, 32),
+                           ("active_app_width", 60, 480)):
         value = settings[key]
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f"Bar {key} must be between {low} and {high}.")
@@ -78,6 +92,11 @@ def parse_settings(source):
         settings["clock_format"] = settings["clock_format"].removeprefix("%a %d %b  ")
     if not isinstance(settings["clock_format"], str):
         raise ValueError("Keep a clock format for the bar.")
+
+    metrics = settings["performance_metrics"]
+    if not isinstance(metrics, list) or any(not isinstance(metric, str) or metric not in PERFORMANCE_METRICS
+                                            for metric in metrics) or len(set(metrics)) != len(metrics):
+        raise ValueError("Choose known performance metrics without duplicates.")
 
     settings["custom"] = custom_widgets(data)
     names = WIDGETS | {key: widget["label"] for key, widget in settings["custom"].items()}

@@ -11,81 +11,71 @@ smart_borders = "false"
 [window.active]
 border = { width = "2", color = "#80d4c4", resize_color = "#eab47c" }
 
-[keybindings.super]
-Return = { action = "spawn", args = ["kitty"] }
-r = { action = "spawn", args = ["fuzzel"] }
-t = { action = "spawn", args = ["kitty"] }
-n = { action = "spawn", args = ["kitty"] }
-b = { action = "spawn", args = ["zen-browser"] }
-s = { action = "spawn", args = ["spotify"] }
-d = { action = "spawn", args = ["vesktop"] }
-c = { action = "spawn", args = ["splinter-call-mode", "toggle"] }
-w = { action = "spawn", args = ["customize"] }
-e = { action = "spawn", args = ["thunar"] }
-l = { action = "spawn", args = ["swaylock"] }
-q = { action = "close_focused" }
-f = { action = "toggle_fullscreen" }
-space = { action = "toggle_window_floating" }
-v = { action = "toggle_window_floating" }
-Left = { action = "focus", args = ["left"] }
-Right = { action = "focus", args = ["right"] }
-Up = { action = "focus", args = ["up"] }
-Down = { action = "focus", args = ["down"] }
-1 = { action = "focus", args = ["1"] }
-2 = { action = "focus", args = ["2"] }
-3 = { action = "focus", args = ["3"] }
-4 = { action = "focus", args = ["4"] }
-5 = { action = "focus", args = ["5"] }
-6 = { action = "focus", args = ["6"] }
-7 = { action = "focus", args = ["7"] }
-8 = { action = "focus", args = ["8"] }
-9 = { action = "focus", args = ["9"] }
-
-[keybindings."super+ctrl"]
-t = { action = "focus", args = ["10"] }
-h = { action = "focus", args = ["left"] }
-j = { action = "focus", args = ["down"] }
-k = { action = "focus", args = ["up"] }
-l = { action = "focus", args = ["right"] }
-
-[keybindings."super+shift"]
-w = { action = "spawn", args = ["kitty", "sh", "-c", 'exec "${EDITOR:-nano}" "$ARCH_DOTFILES_CONFIG/river/rrwm.toml"'] }
-Left = { action = "move", args = ["left"] }
-Right = { action = "move", args = ["right"] }
-Up = { action = "move", args = ["up"] }
-Down = { action = "move", args = ["down"] }
-1 = { action = "move", args = ["1"] }
-2 = { action = "move", args = ["2"] }
-3 = { action = "move", args = ["3"] }
-4 = { action = "move", args = ["4"] }
-5 = { action = "move", args = ["5"] }
-6 = { action = "move", args = ["6"] }
-7 = { action = "move", args = ["7"] }
-8 = { action = "move", args = ["8"] }
-9 = { action = "move", args = ["9"] }
-h = { action = "move", args = ["left"] }
-j = { action = "move", args = ["down"] }
-k = { action = "move", args = ["up"] }
-l = { action = "move", args = ["right"] }
-s = { action = "spawn", args = ["arch-dotfiles-screenshot"] }
-r = { action = "reload_configuration" }
-Escape = { action = "shell", cmd = 'if [ -n "$ARCH_DOTFILES_RIVER_PID" ]; then kill -TERM "$ARCH_DOTFILES_RIVER_PID"; fi' }
-
-[keybindings.none]
-XF86AudioRaiseVolume = { action = "spawn", args = ["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", "5%+"] }
-XF86AudioLowerVolume = { action = "spawn", args = ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"] }
-XF86AudioMute = { action = "spawn", args = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"] }
-XF86AudioMicMute = { action = "spawn", args = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"] }
-XF86MonBrightnessUp = { action = "spawn", args = ["brightnessctl", "--class=backlight", "--min-value=1", "set", "+5%"] }
-XF86MonBrightnessDown = { action = "spawn", args = ["brightnessctl", "--class=backlight", "--min-value=1", "set", "5%-"] }
-XF86KbdBrightnessUp = { action = "spawn", args = ["brightnessctl", "--device=*::kbd_backlight", "set", "+1"] }
-XF86KbdBrightnessDown = { action = "spawn", args = ["brightnessctl", "--device=*::kbd_backlight", "set", "1-"] }
-XF86AudioPlay = { action = "spawn", args = ["playerctl", "play-pause"] }
-XF86AudioPause = { action = "spawn", args = ["playerctl", "play-pause"] }
-XF86AudioStop = { action = "spawn", args = ["playerctl", "stop"] }
-XF86AudioNext = { action = "spawn", args = ["playerctl", "next"] }
-XF86AudioPrev = { action = "spawn", args = ["playerctl", "previous"] }
-
 [pointer.super]
 BTN_LEFT = { action = "move_interactive" }
 BTN_RIGHT = { action = "resize_interactive" }
+
+["keybindings"]
+"XF86AudioPrev" = { "action" = "spawn", "args" = ["playerctl", "previous"] }
+
+["keybindings"."super"]
+"r" = { "action" = "spawn", "args" = ["fuzzel"] }
+"t" = { "action" = "spawn", "args" = ["kitty"] }
+"b" = { "action" = "spawn", "args" = ["zen-browser"] }
+"s" = { "action" = "spawn", "args" = ["spotify"] }
+"d" = { "action" = "spawn", "args" = ["vesktop"] }
+"c" = { "action" = "spawn", "args" = ["splinter-call-mode", "toggle"] }
+"w" = { "action" = "spawn", "args" = ["customize"] }
+"e" = { "action" = "spawn", "args" = ["thunar"] }
+"l" = { "action" = "spawn", "args" = ["swaylock"] }
+"q" = { "action" = "close_focused" }
+"f" = { "action" = "toggle_fullscreen" }
+"space" = { "action" = "toggle_window_floating" }
+"Left" = { "action" = "focus", "args" = ["left"] }
+"Right" = { "action" = "focus", "args" = ["right"] }
+"Up" = { "action" = "focus", "args" = ["up"] }
+"Down" = { "action" = "focus", "args" = ["down"] }
+"1" = { "action" = "focus", "args" = ["1"] }
+"2" = { "action" = "focus", "args" = ["2"] }
+"3" = { "action" = "focus", "args" = ["3"] }
+"4" = { "action" = "focus", "args" = ["4"] }
+"5" = { "action" = "focus", "args" = ["5"] }
+"6" = { "action" = "focus", "args" = ["6"] }
+"7" = { "action" = "focus", "args" = ["7"] }
+"8" = { "action" = "focus", "args" = ["8"] }
+"9" = { "action" = "focus", "args" = ["9"] }
+
+["keybindings"."super+ctrl"]
+"t" = { "action" = "focus", "args" = ["10"] }
+
+["keybindings"."super+shift"]
+"w" = { "action" = "spawn", "args" = ["kitty", "sh", "-c", "exec \"${EDITOR:-nano}\" \"$ARCH_DOTFILES_CONFIG/river/rrwm.toml\""] }
+"Left" = { "action" = "move", "args" = ["left"] }
+"Right" = { "action" = "move", "args" = ["right"] }
+"Up" = { "action" = "move", "args" = ["up"] }
+"Down" = { "action" = "move", "args" = ["down"] }
+"1" = { "action" = "move", "args" = ["1"] }
+"2" = { "action" = "move", "args" = ["2"] }
+"3" = { "action" = "move", "args" = ["3"] }
+"4" = { "action" = "move", "args" = ["4"] }
+"5" = { "action" = "move", "args" = ["5"] }
+"6" = { "action" = "move", "args" = ["6"] }
+"7" = { "action" = "move", "args" = ["7"] }
+"8" = { "action" = "move", "args" = ["8"] }
+"9" = { "action" = "move", "args" = ["9"] }
+"s" = { "action" = "spawn", "args" = ["arch-dotfiles-screenshot"] }
+"r" = { "action" = "reload_configuration" }
+"Escape" = { "action" = "shell", "cmd" = "if [ -n \"$ARCH_DOTFILES_RIVER_PID\" ]; then kill -TERM \"$ARCH_DOTFILES_RIVER_PID\"; fi" }
+
+["keybindings"."none"]
+"XF86AudioRaiseVolume" = { "action" = "spawn", "args" = ["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", "5%+"] }
+"XF86AudioLowerVolume" = { "action" = "spawn", "args" = ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"] }
+"XF86AudioMute" = { "action" = "spawn", "args" = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"] }
+"XF86AudioMicMute" = { "action" = "spawn", "args" = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"] }
+"XF86MonBrightnessUp" = { "action" = "spawn", "args" = ["brightnessctl", "--class=backlight", "--min-value=1", "set", "+5%"] }
+"XF86MonBrightnessDown" = { "action" = "spawn", "args" = ["brightnessctl", "--class=backlight", "--min-value=1", "set", "5%-"] }
+"XF86KbdBrightnessUp" = { "action" = "spawn", "args" = ["brightnessctl", "--device=*::kbd_backlight", "set", "+1"] }
+"XF86KbdBrightnessDown" = { "action" = "spawn", "args" = ["brightnessctl", "--device=*::kbd_backlight", "set", "1-"] }
+"XF86AudioPlay" = { "action" = "spawn", "args" = ["playerctl", "play-pause"] }
+"XF86AudioStop" = { "action" = "spawn", "args" = ["playerctl", "stop"] }
+"XF86AudioNext" = { "action" = "spawn", "args" = ["playerctl", "next"] }

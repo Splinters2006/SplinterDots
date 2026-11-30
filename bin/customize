@@ -17,7 +17,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango
 
-from bar_config import DEFAULTS, WIDGETS, ZONES, custom_widgets, parse_settings
+from bar_config import DEFAULTS, PERFORMANCE_METRICS, WIDGETS, ZONES, custom_widgets, parse_settings
 from input_config import parse_pointer_settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -156,6 +156,8 @@ class Page:
                     widget = self.fields[key]
                     if isinstance(widget, WidgetLayout):
                         widget.set_layout(value)
+                    elif isinstance(widget, MetricSelection):
+                        widget.set_metrics(value)
                     elif isinstance(widget, Gtk.Switch):
                         widget.set_active(value)
                     elif isinstance(widget, Gtk.SpinButton):
@@ -289,6 +291,24 @@ def bindings_save(source, edited):
     if not isinstance(data.get("keybindings"), dict) or not data["keybindings"]:
         raise ValueError("Keep a keybindings table with at least one binding.")
     return edited
+
+
+class MetricSelection(Gtk.Box):
+    __gtype_name__ = "ArchDotfilesMetricSelection"
+
+    def __init__(self):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        self.buttons = {}
+        for key, label in PERFORMANCE_METRICS.items():
+            self.buttons[key] = Gtk.CheckButton(label=label)
+            self.append(self.buttons[key])
+
+    def set_metrics(self, metrics):
+        for key, button in self.buttons.items():
+            button.set_active(key in metrics)
+
+    def get_metrics(self):
+        return [key for key, button in self.buttons.items() if button.get_active()]
 
 
 WIDGET_ICONS = {
@@ -532,13 +552,13 @@ def replace_bar_array(source, key, encoded):
 
 
 def bar_save(source, values):
-    fields = {key: int(value) if key in ("height", "spacing", "icon_size") else value
+    fields = {key: int(value) if key in ("height", "spacing", "icon_size", "active_app_width") else value
               for key, value in values.items() if key != "widgets"}
     fields.update({zone: values["widgets"][zone] for zone in ZONES})
     existing = tomllib.loads(source)
     for key, value in fields.items():
         encoded = str(value).lower() if isinstance(value, bool) else json.dumps(value, ensure_ascii=False)
-        if key in existing and key in ZONES:
+        if key in existing and isinstance(value, list):
             source = replace_bar_array(source, key, encoded)
         elif key in existing:
             source = set_option(source, key, encoded, r"[ \t]*=[ \t]*", "")
@@ -908,6 +928,81 @@ ACTIONS = {
 }
 
 
+APP_ACTION_NAMES = {
+    "fuzzel": "Open the app launcher",
+    "kitty": "Open Kitty terminal",
+    "zen-browser": "Open Zen Browser",
+    "spotify": "Open Spotify",
+    "vesktop": "Open Vesktop",
+    "customize": "Open Dotfiles Home",
+    "thunar": "Open the file manager",
+    "swaylock": "Lock the screen",
+    "arch-dotfiles-screenshot": "Copy a screenshot region",
+    "splinter-call-mode": "Toggle Bluetooth call mode",
+}
+KEY_LABELS = {
+    "Return": "Enter",
+    "Escape": "Esc",
+    "space": "Space",
+    "BTN_LEFT": "Left mouse button",
+    "BTN_RIGHT": "Right mouse button",
+    "BTN_MIDDLE": "Middle mouse button",
+    "XF86AudioRaiseVolume": "Volume up",
+    "XF86AudioLowerVolume": "Volume down",
+    "XF86AudioMute": "Speaker mute",
+    "XF86AudioMicMute": "Mic mute",
+    "XF86MonBrightnessUp": "Brightness up",
+    "XF86MonBrightnessDown": "Brightness down",
+    "XF86KbdBrightnessUp": "Keyboard backlight up",
+    "XF86KbdBrightnessDown": "Keyboard backlight down",
+    "XF86AudioPlay": "Play/Pause",
+    "XF86AudioPause": "Pause",
+    "XF86AudioNext": "Next track",
+    "XF86AudioPrev": "Previous track",
+    "XF86AudioStop": "Stop playback",
+}
+
+
+def binding_title(binding):
+    if isinstance(binding, list):
+        titles = ", then ".join(binding_title(item) for item in binding)
+        return titles or "Empty action list"
+    action = binding["action"]
+    args = binding.get("args") or []
+    if action == "spawn" and args:
+        program, *arguments = args
+        if program == "kitty" and any("rrwm.toml" in text for text in arguments):
+            return "Open advanced keybind editor"
+        if program == "wpctl":
+            target = "microphone" if "@DEFAULT_AUDIO_SOURCE@" in arguments else "speaker"
+            if "set-mute" in arguments:
+                return f"Toggle {target} mute"
+            if "set-volume" in arguments and arguments:
+                direction = "Increase" if arguments[-1].endswith("+") else "Decrease"
+                return f"{direction} {target} volume"
+        if program == "brightnessctl" and arguments:
+            device = "keyboard backlight" if any("kbd_backlight" in arg for arg in arguments) else "screen brightness"
+            direction = "Increase" if "+" in arguments[-1] else "Decrease"
+            return f"{direction} {device}"
+        if program == "playerctl" and arguments:
+            return {"play-pause": "Play or pause media", "stop": "Stop media",
+                    "next": "Play the next track", "previous": "Play the previous track"}.get(
+                        arguments[0], f"Control media: {arguments[0]}")
+        return APP_ACTION_NAMES.get(program, f"Run {Path(program).name}")
+    if action == "shell":
+        command = binding.get("cmd", "")
+        if "ARCH_DOTFILES_RIVER_PID" in command and "kill" in command:
+            return "Sign out of River"
+        return f"Run: {command}" if command else "Run a shell command"
+    if action in ("focus", "move") and args:
+        target = args[0]
+        if target.isdigit():
+            return f"Switch to workspace {target}" if action == "focus" else f"Move window to workspace {target}"
+        target = target.replace("_output", " monitor")
+        return f"Focus {target}" if action == "focus" else f"Move window {target}"
+    return ACTIONS.get(action, action.replace("_", " ").capitalize())
+
+
 def binding_rows(data, prefix=()):
     for key, value in data.items():
         if isinstance(value, list) or (isinstance(value, dict) and isinstance(value.get("action"), str)):
@@ -1023,11 +1118,12 @@ def build_keybinds(window, stack):
             return
         for kind, label in BINDING_SECTIONS.items():
             for groups, key, value in binding_rows(data.get(kind, {})):
-                action = ACTIONS.get(value["action"], value["action"].replace("_", " ").capitalize()) if isinstance(value, dict) else "Multiple actions"
-                detail = " ".join(value.get("args", [])) if isinstance(value, dict) else ""
-                chord = " + ".join([group.title() for group in re.split(r"[+_]", "+".join(groups)) if group and group != "none"] + [key.upper()])
+                action = binding_title(value)
+                key_name = KEY_LABELS.get(key, key.upper() if len(key) == 1 else key)
+                chord = " + ".join([group.title() for group in re.split(r"[+_]", "+".join(groups))
+                                    if group and group != "none"] + [key_name])
                 row = Gtk.Box(spacing=10, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
-                display = Gtk.Label(label=action + (f" · {detail}" if detail else ""), xalign=0, hexpand=True, wrap=True)
+                display = Gtk.Label(label=action, xalign=0, hexpand=True, wrap=True)
                 row.append(display)
                 row.append(Gtk.Label(label=f"{label}: {chord}"))
                 edit = Gtk.Button(label="Edit")
@@ -1196,6 +1292,11 @@ def build_window(app):
     bar.field("clock_format", "Clock style", options=clock_options)
     bar.field("spacing", "Space between widgets (px)", (0, 24, 1))
     bar.field("icon_size", "Icon size (px)", (12, 32, 1))
+    bar.field("active_app_width", "Maximum active app name width (px)", (60, 480, 5))
+    metrics = MetricSelection()
+    performance = Gtk.Expander(label="Performance widget options", child=metrics)
+    bar.form.attach(performance, 0, len(bar.fields), 2, 1)
+    bar.fields["performance_metrics"] = metrics
     arrangement = WidgetLayout()
     label = Gtk.Label(label="Widget layout", xalign=0)
     label.add_css_class("title-3")

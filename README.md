@@ -40,7 +40,7 @@ enable the corresponding hardware shortcuts. Starship is optional.
 ## Bar
 
 The panel shows the active app, clock, volume, and battery with symbolic icons. The Clock shows time only. Add the Date widget to display the date separately.
-Click the volume indicator to toggle mute. Battery appears when available. **Apps** opens Fuzzel and **Settings** opens
+Scroll over speaker, microphone, or brightness to adjust it. Click speaker or microphone to toggle mute. Click brightness for a slider. The network widget shows the connection name and opens `nmtui` in Kitty. Battery appears when available. **Apps** opens Fuzzel and **Settings** opens
 Dotfiles Home. The Bluetooth button opens Overskride when installed. The panel is enabled by default and launches from the River startup script.
 
 ```sh
@@ -55,7 +55,9 @@ The searchable catalog also includes **Custom widget**, where you can set a
 label, icon, and optional command to run on click.
 The catalog includes system monitors, microphone and speaker controls, and
 shortcuts for apps, files, screenshot, and lock. The same page controls
-height, spacing, icon size, the clock, and the screen edge. Saving refreshes the
+height, spacing, icon size, clock style, and the active-app label width.
+The Performance widget combines the metrics selected under its options. GPU
+and temperature details are shown when the relevant driver reports them. Saving refreshes the
 bar and applies wallpaper changes during the session.
 
 For direct edits, the ordered `left`, `center`, and `right` lists live in
@@ -107,7 +109,7 @@ and Wayland's scanner.
 
 | Shortcut | Action |
 | --- | --- |
-| Super+T / Super+N / Super+Enter | Open Kitty |
+| Super+T | Open Kitty |
 | Super+R / Super+E / Super+B | Fuzzel / Thunar / Zen |
 | Super+S / Super+D | Spotify / Vesktop |
 | Super+C | Toggle Bluetooth call mode using the installed SplinterDots helper |
