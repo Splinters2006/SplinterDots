@@ -4,7 +4,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 export ARCH_DOTFILES_CONFIG="$root/config"
 export ZDOTDIR="$ARCH_DOTFILES_CONFIG/zsh"
 export STARSHIP_CONFIG="$ARCH_DOTFILES_CONFIG/starship.toml"
-export PATH="$root/bin:$PATH"
+export PATH="$root/bin:$HOME/.local/bin:$PATH"
 
 case "${1:-}" in
     shell)

@@ -13,12 +13,24 @@ border = { width = "2", color = "#80d4c4", resize_color = "#eab47c" }
 
 [keybindings.super]
 Return = { action = "spawn", args = ["kitty"] }
-d = { action = "spawn", args = ["fuzzel"] }
+r = { action = "spawn", args = ["fuzzel"] }
+t = { action = "spawn", args = ["kitty"] }
+n = { action = "spawn", args = ["kitty"] }
+b = { action = "spawn", args = ["zen-browser"] }
+s = { action = "spawn", args = ["spotify"] }
+d = { action = "spawn", args = ["vesktop"] }
+c = { action = "spawn", args = ["splinter-call-mode", "toggle"] }
+w = { action = "spawn", args = ["kitty", "sh", "-c", 'exec "${EDITOR:-nano}" "$ARCH_DOTFILES_CONFIG/river/rrwm.toml"'] }
 e = { action = "spawn", args = ["thunar"] }
 l = { action = "spawn", args = ["swaylock"] }
 q = { action = "close_focused" }
 f = { action = "toggle_fullscreen" }
+space = { action = "toggle_window_floating" }
 v = { action = "toggle_window_floating" }
+Left = { action = "focus", args = ["left"] }
+Right = { action = "focus", args = ["right"] }
+Up = { action = "focus", args = ["up"] }
+Down = { action = "focus", args = ["down"] }
 1 = { action = "focus", args = ["1"] }
 2 = { action = "focus", args = ["2"] }
 3 = { action = "focus", args = ["3"] }
@@ -30,12 +42,17 @@ v = { action = "toggle_window_floating" }
 9 = { action = "focus", args = ["9"] }
 
 [keybindings."super+ctrl"]
+t = { action = "focus", args = ["10"] }
 h = { action = "focus", args = ["left"] }
 j = { action = "focus", args = ["down"] }
 k = { action = "focus", args = ["up"] }
 l = { action = "focus", args = ["right"] }
 
 [keybindings."super+shift"]
+Left = { action = "move", args = ["left"] }
+Right = { action = "move", args = ["right"] }
+Up = { action = "move", args = ["up"] }
+Down = { action = "move", args = ["down"] }
 1 = { action = "move", args = ["1"] }
 2 = { action = "move", args = ["2"] }
 3 = { action = "move", args = ["3"] }
@@ -60,7 +77,11 @@ XF86AudioMute = { action = "spawn", args = ["wpctl", "set-mute", "@DEFAULT_AUDIO
 XF86AudioMicMute = { action = "spawn", args = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"] }
 XF86MonBrightnessUp = { action = "spawn", args = ["brightnessctl", "--class=backlight", "--min-value=1", "set", "+5%"] }
 XF86MonBrightnessDown = { action = "spawn", args = ["brightnessctl", "--class=backlight", "--min-value=1", "set", "5%-"] }
+XF86KbdBrightnessUp = { action = "spawn", args = ["brightnessctl", "--device=*::kbd_backlight", "set", "+1"] }
+XF86KbdBrightnessDown = { action = "spawn", args = ["brightnessctl", "--device=*::kbd_backlight", "set", "1-"] }
 XF86AudioPlay = { action = "spawn", args = ["playerctl", "play-pause"] }
+XF86AudioPause = { action = "spawn", args = ["playerctl", "play-pause"] }
+XF86AudioStop = { action = "spawn", args = ["playerctl", "stop"] }
 XF86AudioNext = { action = "spawn", args = ["playerctl", "next"] }
 XF86AudioPrev = { action = "spawn", args = ["playerctl", "previous"] }
 

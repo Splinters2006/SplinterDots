@@ -53,18 +53,30 @@ image. Create `config/zsh/local.zsh` for personal aliases and exports. Set
 `config/kitty/local.conf` to override Kitty defaults. Git ignores all three
 local files.
 
-## Default keys
+## River keys
 
 | Shortcut | Action |
 | --- | --- |
-| Super+Enter / Super+D / Super+E | Terminal / launcher / files |
-| Super+Q / Super+F / Super+V | Close / fullscreen / float |
-| Super+1–9 / Super+Shift+1–9 | Switch workspace / move window |
-| Super+Ctrl+H/J/K/L | Focus in a direction |
-| Super+Shift+H/J/K/L | Move in a direction |
+| Super+T / Super+N / Super+Enter | Open Kitty |
+| Super+R / Super+E / Super+B | Fuzzel / Thunar / Zen |
+| Super+S / Super+D | Spotify / Vesktop |
+| Super+C | Toggle Bluetooth call mode using the installed SplinterDots helper |
+| Super+W | Open the River keybindings and settings in your editor |
+| Super+Q / Super+F / Super+Space | Close / fullscreen / float |
+| Super+Arrow / Super+Shift+Arrow | Focus / move a window in that direction |
+| Super+1–9 / Super+Shift+1–9 | Switch workspace / move window to workspace |
+| Super+Ctrl+T | Go to workspace 10 for tools |
 | Super+L | Lock |
 | Super+Shift+S | Copy a selected screenshot to the clipboard |
 | Super+Shift+R / Super+Shift+Escape | Reload / exit |
+| Super+left drag / Super+right drag | Move / resize with the mouse |
+| Laptop keys | Speaker and mic mute, volume, display and keyboard backlight, and media controls |
+
+The SplinterDots launcher is represented by Fuzzel. The settings shortcut
+opens the River config instead of the Hyprland settings center. The tools
+shortcut jumps to workspace 10. rrwm has no documented equivalent for
+Hyprland's pin action on Super+Shift+T, or for its per-binding lock and
+repeat flags on the laptop keys.
 
 ## Hyprland profile
 
