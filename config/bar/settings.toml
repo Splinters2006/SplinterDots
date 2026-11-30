@@ -5,3 +5,4 @@ clock_format = "%a %d %b  %H:%M"
 show_active_app = true
 show_volume = true
 show_battery = true
+show_bluetooth = true

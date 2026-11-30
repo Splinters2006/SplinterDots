@@ -41,7 +41,7 @@ enable the corresponding hardware shortcuts. Starship is optional.
 
 The panel shows the active app, clock, volume, and battery with symbolic icons.
 Click the volume indicator to toggle mute. Battery appears when available. **Apps** opens Fuzzel and **Settings** opens River
-Settings. The panel is enabled by default and launches from the River startup script.
+Settings. The Bluetooth button opens Overskride when installed. The panel is enabled by default and launches from the River startup script.
 
 ```sh
 sudo pacman -Syu --needed gtk4-layer-shell python-gobject

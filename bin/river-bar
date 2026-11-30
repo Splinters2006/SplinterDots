@@ -154,27 +154,31 @@ def main():
             except OSError as error:
                 print(error, flush=True)
 
-        def item(label, icon, **label_options):
+        def item(label, icon, *, bubble=False, **label_options):
             row = Gtk.Box(spacing=6)
+            if bubble:
+                row.add_css_class("bubble")
             image = Gtk.Image.new_from_icon_name(icon)
             image.set_pixel_size(16)
             text = Gtk.Label(label=label, **label_options)
             row.append(image)
-            row.append(text)
+            if label is not None:
+                row.append(text)
             return row, image, text
 
         def button(content, title, command):
             widget = Gtk.Button(child=content, tooltip_text=title)
+            widget.add_css_class("bubble")
             widget.connect("clicked", lambda _: spawn(command))
             return widget
 
-        left = Gtk.Box(spacing=12)
+        left = Gtk.Box(spacing=6)
         apps, _, _ = item("Apps", "view-app-grid-symbolic")
         launcher = button(apps, "Open Fuzzel", ["fuzzel"])
         launcher.add_css_class("apps")
         left.append(launcher)
         if settings.get("show_active_app", True):
-            active, _, active_text = item("", "application-x-executable-symbolic",
+            active, _, active_text = item("", "application-x-executable-symbolic", bubble=True,
                                           xalign=0, max_width_chars=24, ellipsize=Pango.EllipsizeMode.END)
             active.add_css_class("active-app")
             active.set_visible(False)
@@ -187,7 +191,7 @@ def main():
             Thread(target=follow_rrwm, args=(os.environ["WAYLAND_DISPLAY"],
                    lambda name: GLib.idle_add(set_active, name)), daemon=True).start()
 
-        clock, _, clock_text = item("", "preferences-system-time-symbolic")
+        clock, _, clock_text = item("", "preferences-system-time-symbolic", bubble=True)
         clock.add_css_class("clock")
 
         def set_clock():
@@ -197,7 +201,7 @@ def main():
         set_clock()
         GLib.timeout_add_seconds(1, set_clock)
 
-        right = Gtk.Box(spacing=10)
+        right = Gtk.Box(spacing=6)
         if settings.get("show_volume", True) and shutil.which("wpctl"):
             volume_item, volume_icon, volume_text = item("", "audio-volume-muted-symbolic")
             volume = button(volume_item, "Toggle audio mute", ["wpctl", "set-mute", AUDIO_SINK, "toggle"])
@@ -217,7 +221,7 @@ def main():
             Thread(target=poll_volume, daemon=True).start()
 
         if settings.get("show_battery", True):
-            battery, battery_icon, battery_text = item("", "battery-level-100-symbolic")
+            battery, battery_icon, battery_text = item("", "battery-level-100-symbolic", bubble=True)
             right.append(battery)
 
             def set_battery():
@@ -229,6 +233,10 @@ def main():
 
             set_battery()
             GLib.timeout_add_seconds(30, set_battery)
+
+        if settings.get("show_bluetooth", True) and shutil.which("overskride"):
+            bluetooth, _, _ = item(None, "bluetooth-symbolic")
+            right.append(button(bluetooth, "Open Overskride", ["overskride"]))
 
         preferences, _, _ = item("Settings", "emblem-system-symbolic")
         right.append(button(preferences, "Customize River", [str(ROOT / "bin/customize")]))
