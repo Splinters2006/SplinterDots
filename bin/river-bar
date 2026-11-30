@@ -10,7 +10,8 @@ import socket
 import subprocess
 from threading import Thread
 from time import sleep
-import tomllib
+
+from bar_config import ZONES, parse_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config/bar"
@@ -18,15 +19,7 @@ AUDIO_SINK = "@DEFAULT_AUDIO_SINK@"
 
 
 def read_settings():
-    with (CONFIG / "settings.toml").open("rb") as stream:
-        settings = tomllib.load(stream)
-    if settings.get("position") not in ("top", "bottom"):
-        raise ValueError("Bar position must be top or bottom.")
-    height = settings.get("height")
-    if type(height) is not int or not 30 <= height <= 96:
-        raise ValueError("Bar height must be between 30 and 96.")
-    return settings
-
+    return parse_settings((CONFIG / "settings.toml").read_text())
 
 def active_app(line):
     packet = json.loads(line)
@@ -87,18 +80,71 @@ def battery_status(directory=Path("/sys/class/power_supply")):
     return f"Bat {percent}%", f"battery-level-{level}{variant}-symbolic"
 
 
-def volume_status():
+def volume_status(sink=AUDIO_SINK):
+    microphone = sink != AUDIO_SINK
+    if microphone:
+        active_icon = "audio-input-microphone-symbolic"
+        muted_icon = "microphone-sensitivity-muted-symbolic"
+    else:
+        muted_icon = "audio-volume-muted-symbolic"
     try:
         output = subprocess.check_output(
-            ["wpctl", "get-volume", AUDIO_SINK], text=True, timeout=2, stderr=subprocess.DEVNULL
+            ["wpctl", "get-volume", sink], text=True, timeout=2, stderr=subprocess.DEVNULL
         )
         if "[MUTED]" in output:
-            return "Muted", "audio-volume-muted-symbolic"
+            return ("Mic off" if microphone else "Muted"), muted_icon
         percent = round(float(output.split()[1]) * 100)
+        if microphone:
+            return f"Mic {percent}%", active_icon
         level = "low" if percent < 34 else "medium" if percent < 67 else "high"
         return f"Vol {percent}%", f"audio-volume-{level}-symbolic"
     except (OSError, ValueError, IndexError, OverflowError, subprocess.SubprocessError):
         return "", ""
+
+
+def system_status(widget, cpu_previous):
+    if widget == "cpu":
+        with Path("/proc/stat").open() as stream:
+            fields = list(map(int, stream.readline().split()[1:9]))
+        sample = (sum(fields), sum(fields[3:5]))
+        if cpu_previous:
+            elapsed = sample[0] - cpu_previous[0]
+            idle = sample[1] - cpu_previous[1]
+            percent = round(100 * (1 - idle / elapsed)) if elapsed > 0 else 0
+            label = f"CPU {min(100, max(0, percent))}%"
+        else:
+            label = ""
+        cpu_previous[:] = sample
+        return label
+    if widget == "memory":
+        values = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            name, _, value = line.partition(":")
+            if name in ("MemTotal", "MemAvailable"):
+                values[name] = int(value.split()[0])
+        return f'RAM {100 - round(values["MemAvailable"] * 100 / values["MemTotal"])}%'
+    if widget == "storage":
+        drive = shutil.disk_usage(Path.home())
+        return f"Free {drive.free / (1024 ** 3):.1f} GiB"
+    if widget == "uptime":
+        minutes = int(float(Path("/proc/uptime").read_text().split()[0])) // 60
+        return f"Up {minutes // 60}h {minutes % 60:02d}m"
+    if widget == "brightness":
+        for entry in sorted(Path("/sys/class/backlight").glob("*")):
+            current = int((entry / "brightness").read_text())
+            maximum = int((entry / "max_brightness").read_text())
+            if maximum > 0:
+                return f"Light {round(current * 100 / maximum)}%"
+        return ""
+    if widget == "network":
+        with Path("/proc/net/route").open() as stream:
+            next(stream, None)
+            for line in stream:
+                fields = line.split()
+                if len(fields) >= 4 and fields[1] == "00000000" and int(fields[3], 16) & 1:
+                    return fields[0]
+        return "No default route"
+    raise ValueError(f"Unknown status widget: {widget}")
 
 
 def main():
@@ -159,7 +205,7 @@ def main():
             if bubble:
                 row.add_css_class("bubble")
             image = Gtk.Image.new_from_icon_name(icon)
-            image.set_pixel_size(16)
+            image.set_pixel_size(settings["icon_size"])
             text = Gtk.Label(label=label, **label_options)
             row.append(image)
             if label is not None:
@@ -172,75 +218,113 @@ def main():
             widget.connect("clicked", lambda _: spawn(command))
             return widget
 
-        left = Gtk.Box(spacing=6)
-        apps, _, _ = item("Apps", "view-app-grid-symbolic")
-        launcher = button(apps, "Open Fuzzel", ["fuzzel"])
-        launcher.add_css_class("apps")
-        left.append(launcher)
-        if settings.get("show_active_app", True):
-            active, _, active_text = item("", "application-x-executable-symbolic", bubble=True,
-                                          xalign=0, max_width_chars=24, ellipsize=Pango.EllipsizeMode.END)
-            active.add_css_class("active-app")
-            active.set_visible(False)
-            left.append(active)
+        commands = {
+            "apps": ("Apps", "view-app-grid-symbolic", "Open Fuzzel", ["fuzzel"]),
+            "settings": ("Settings", "emblem-system-symbolic", "Open Dotfiles Home", [str(ROOT / "bin/customize")]),
+            "bluetooth": (None, "bluetooth-symbolic", "Open Overskride", ["overskride"]),
+            "terminal": (None, "utilities-terminal-symbolic", "Open terminal", ["kitty"]),
+            "files": (None, "system-file-manager-symbolic", "Open home folder", ["thunar", str(Path.home())]),
+            "browser": (None, "web-browser-symbolic", "Open Zen Browser", ["zen-browser"]),
+            "screenshot": (None, "camera-photo-symbolic", "Copy a region to the clipboard", [str(ROOT / "bin/arch-dotfiles-screenshot")]),
+            "lock": (None, "system-lock-screen-symbolic", "Lock the screen", ["swaylock"]),
+        }
+        status_icons = {
+            "cpu": "applications-system-symbolic",
+            "memory": "applications-system-symbolic",
+            "storage": "drive-harddisk-symbolic",
+            "uptime": "preferences-system-time-symbolic",
+            "brightness": "display-brightness-symbolic",
+            "network": "network-wired-symbolic",
+        }
 
-            def set_active(name):
-                active_text.set_text(name)
-                active.set_visible(bool(name))
+        def status_widget(icon, read, interval, *, command=None, title=None, background=False):
+            row, image, text = item("", icon, bubble=command is None)
+            widget = button(row, title, command) if command else row
+            if title and command is None:
+                widget.set_tooltip_text(title)
+            widget.set_visible(False)
 
-            Thread(target=follow_rrwm, args=(os.environ["WAYLAND_DISPLAY"],
-                   lambda name: GLib.idle_add(set_active, name)), daemon=True).start()
+            def update(label, icon_name):
+                text.set_text(label)
+                image.set_from_icon_name(icon_name or icon)
+                widget.set_visible(bool(label))
 
-        clock, _, clock_text = item("", "preferences-system-time-symbolic", bubble=True)
-        clock.add_css_class("clock")
+            if background:
+                def poll():
+                    while True:
+                        GLib.idle_add(update, *read())
+                        sleep(interval)
+                Thread(target=poll, daemon=True).start()
+            else:
+                def tick():
+                    update(*read())
+                    return True
+                tick()
+                GLib.timeout_add_seconds(interval, tick)
+            return widget
 
-        def set_clock():
-            clock_text.set_text(datetime.now().strftime(settings["clock_format"]))
-            return True
+        def make_widget(name):
+            if name in commands:
+                label, icon, title, command = commands[name]
+                if not shutil.which(command[0]):
+                    return None
+                row, _, _ = item(label, icon)
+                widget = button(row, title, command)
+                if name == "apps":
+                    widget.add_css_class("apps")
+                return widget
 
-        set_clock()
-        GLib.timeout_add_seconds(1, set_clock)
+            if name == "active_app":
+                row, _, label = item("", "application-x-executable-symbolic", bubble=True,
+                                     xalign=0, max_width_chars=24, ellipsize=Pango.EllipsizeMode.END)
+                row.add_css_class("active-app")
+                row.set_visible(False)
 
-        right = Gtk.Box(spacing=6)
-        if settings.get("show_volume", True) and shutil.which("wpctl"):
-            volume_item, volume_icon, volume_text = item("", "audio-volume-muted-symbolic")
-            volume = button(volume_item, "Toggle audio mute", ["wpctl", "set-mute", AUDIO_SINK, "toggle"])
-            volume.set_visible(False)
-            right.append(volume)
+                def set_active(active):
+                    label.set_text(active)
+                    row.set_visible(bool(active))
 
-            def set_volume(label, icon):
-                volume_text.set_text(label)
-                volume_icon.set_from_icon_name(icon or None)
-                volume.set_visible(bool(label))
+                Thread(target=follow_rrwm, args=(os.environ["WAYLAND_DISPLAY"],
+                       lambda active: GLib.idle_add(set_active, active)), daemon=True).start()
+                return row
 
-            def poll_volume():
-                while True:
-                    GLib.idle_add(set_volume, *volume_status())
-                    sleep(3)
+            if name in ("clock", "date"):
+                pattern = settings["clock_format"] if name == "clock" else "%a %d %b"
+                icon = "preferences-system-time-symbolic" if name == "clock" else "x-office-calendar-symbolic"
+                row = status_widget(icon, lambda: (datetime.now().strftime(pattern), None),
+                                    1 if name == "clock" else 30)
+                row.add_css_class("clock")
+                return row
 
-            Thread(target=poll_volume, daemon=True).start()
+            if name == "battery":
+                return status_widget("battery-level-100-symbolic", battery_status, 30)
+            if name in ("volume", "microphone"):
+                if not shutil.which("wpctl"):
+                    return None
+                sink = AUDIO_SINK if name == "volume" else "@DEFAULT_AUDIO_SOURCE@"
+                title = "Toggle speaker mute" if name == "volume" else "Toggle microphone mute"
+                return status_widget("audio-volume-muted-symbolic", lambda: volume_status(sink), 3,
+                                     command=["wpctl", "set-mute", sink, "toggle"], title=title, background=True)
 
-        if settings.get("show_battery", True):
-            battery, battery_icon, battery_text = item("", "battery-level-100-symbolic", bubble=True)
-            right.append(battery)
+            previous = []
 
-            def set_battery():
-                label, icon = battery_status()
-                battery_text.set_text(label)
-                battery_icon.set_from_icon_name(icon or None)
-                battery.set_visible(bool(label))
-                return True
+            def read_system():
+                try:
+                    return system_status(name, previous), None
+                except (OSError, ValueError, IndexError, KeyError, ZeroDivisionError):
+                    return "", None
 
-            set_battery()
-            GLib.timeout_add_seconds(30, set_battery)
+            return status_widget(status_icons[name], read_system, 5 if name in ("cpu", "brightness") else 20)
 
-        if settings.get("show_bluetooth", True) and shutil.which("overskride"):
-            bluetooth, _, _ = item(None, "bluetooth-symbolic")
-            right.append(button(bluetooth, "Open Overskride", ["overskride"]))
-
-        preferences, _, _ = item("Settings", "emblem-system-symbolic")
-        right.append(button(preferences, "Open Dotfiles Home", [str(ROOT / "bin/customize")]))
-        layout = Gtk.CenterBox(start_widget=left, center_widget=clock, end_widget=right)
+        groups = {}
+        for zone in ZONES:
+            box = Gtk.Box(spacing=settings["spacing"])
+            groups[zone] = box
+            for name in settings[zone]:
+                widget = make_widget(name)
+                if widget is not None:
+                    box.append(widget)
+        layout = Gtk.CenterBox(start_widget=groups["left"], center_widget=groups["center"], end_widget=groups["right"])
         layout.set_size_request(-1, height)
         window.set_child(layout)
         window.present()

@@ -1,8 +1,10 @@
 enabled = true
 position = "top"
 height = 34
+spacing = 6
+icon_size = 16
 clock_format = "%a %d %b  %H:%M"
-show_active_app = true
-show_volume = true
-show_battery = true
-show_bluetooth = true
+
+left = ["apps", "active_app"]
+center = ["clock"]
+right = ["volume", "battery", "bluetooth", "settings"]

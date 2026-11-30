@@ -14,6 +14,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
 
+from bar_config import DEFAULTS, WIDGETS, ZONES, parse_settings
+
 CONFIG = Path(__file__).resolve().parents[1] / "config"
 
 
@@ -146,7 +148,9 @@ class Page:
             else:
                 for key, value in self.load(current).items():
                     widget = self.fields[key]
-                    if isinstance(widget, Gtk.Switch):
+                    if isinstance(widget, WidgetLayout):
+                        widget.set_layout(value)
+                    elif isinstance(widget, Gtk.Switch):
                         widget.set_active(value)
                     elif isinstance(widget, Gtk.SpinButton):
                         widget.set_value(float(value))
@@ -181,7 +185,9 @@ class Page:
             else:
                 values = {}
                 for key, widget in self.fields.items():
-                    if isinstance(widget, Gtk.Switch):
+                    if isinstance(widget, WidgetLayout):
+                        values[key] = widget.widgets
+                    elif isinstance(widget, Gtk.Switch):
                         values[key] = widget.get_active()
                     elif isinstance(widget, Gtk.SpinButton):
                         widget.update()
@@ -279,33 +285,135 @@ def bindings_save(source, edited):
     return edited
 
 
-BAR_DEFAULTS = {
-    "enabled": True,
-    "position": "top",
-    "height": 34,
-    "clock_format": "%a %d %b  %H:%M",
-    "show_active_app": True,
-    "show_volume": True,
-    "show_battery": True,
-    "show_bluetooth": True,
-}
+class WidgetLayout(Gtk.Box):
+    __gtype_name__ = "ArchDotfilesWidgetLayout"
+
+    def __init__(self):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=10, hexpand=True)
+        self.available = []
+        self.widgets = {zone: [] for zone in ZONES}
+        self.choice = Gtk.DropDown()
+        self.destination = Gtk.DropDown.new_from_strings(list(ZONES.values()))
+        self.add_button = Gtk.Button(label="Add widget")
+        self.add_button.connect("clicked", self.add_widget)
+        toolbar = Gtk.Box(spacing=8)
+        toolbar.append(self.choice)
+        toolbar.append(self.destination)
+        toolbar.append(self.add_button)
+        self.append(toolbar)
+        self.groups = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.append(self.groups)
+        self.render()
+
+    def set_layout(self, widgets):
+        self.widgets = {zone: list(widgets[zone]) for zone in ZONES}
+        self.render()
+
+    def add_widget(self, _button):
+        selected = self.choice.get_selected()
+        if selected < len(self.available):
+            self.widgets[list(ZONES)[self.destination.get_selected()]].append(self.available[selected])
+            self.render()
+
+    def remove_widget(self, zone, widget):
+        self.widgets[zone].remove(widget)
+        self.render()
+
+    def move_widget(self, source, widget, destination, offset=0):
+        items = self.widgets[source]
+        index = items.index(widget)
+        items.remove(widget)
+        if source == destination:
+            items.insert(index + offset, widget)
+        else:
+            self.widgets[destination].append(widget)
+        self.render()
+
+    def render(self):
+        used = {widget for items in self.widgets.values() for widget in items}
+        self.available = [widget for widget in WIDGETS if widget not in used]
+        self.choice.set_model(Gtk.StringList.new([WIDGETS[widget] for widget in self.available]))
+        self.add_button.set_sensitive(bool(self.available))
+        if self.available:
+            self.choice.set_selected(0)
+        while child := self.groups.get_first_child():
+            self.groups.remove(child)
+
+        for zone, title in ZONES.items():
+            heading = Gtk.Label(label=title, xalign=0)
+            heading.add_css_class("heading")
+            self.groups.append(heading)
+            items = self.widgets[zone]
+            if not items:
+                empty = Gtk.Label(label="No widgets here", xalign=0)
+                empty.add_css_class("dim-label")
+                self.groups.append(empty)
+            for index, widget in enumerate(items):
+                row = Gtk.Box(spacing=6)
+                row.append(Gtk.Label(label=WIDGETS[widget], xalign=0, hexpand=True))
+                for icon, label, offset, enabled in (
+                    ("go-up-symbolic", "Move earlier", -1, index > 0),
+                    ("go-down-symbolic", "Move later", 1, index < len(items) - 1),
+                ):
+                    action = Gtk.Button(icon_name=icon, tooltip_text=label, sensitive=enabled)
+                    action.connect("clicked", lambda _button, z=zone, w=widget, step=offset:
+                                   self.move_widget(z, w, z, step))
+                    row.append(action)
+
+                other_zones = [name for name in ZONES if name != zone]
+                move = Gtk.DropDown.new_from_strings(["Move to…"] + [ZONES[name] for name in other_zones])
+
+                def move_selected(control, _param, z=zone, w=widget, targets=other_zones):
+                    index = control.get_selected()
+                    if 0 < index <= len(targets):
+                        self.move_widget(z, w, targets[index - 1])
+
+                move.connect("notify::selected", move_selected)
+                row.append(move)
+                remove = Gtk.Button(icon_name="list-remove-symbolic", tooltip_text="Remove widget")
+                remove.connect("clicked", lambda _button, z=zone, w=widget: self.remove_widget(z, w))
+                row.append(remove)
+                self.groups.append(row)
 
 
 def bar_load(source):
-    data = tomllib.loads(source)
-    return {key: data.get(key, default) for key, default in BAR_DEFAULTS.items()}
+    settings = parse_settings(source)
+    return {key: settings[key] for key in DEFAULTS} | {
+        "widgets": {zone: settings[zone] for zone in ZONES}
+    }
+
+
+def replace_bar_array(source, key, encoded):
+    end = section_bounds(source, "")[1]
+    start = re.search(rf"(?m)^[ \t]*{key}[ \t]*=[ \t]*(?=\[)", source[:end])
+    if not start:
+        raise ValueError(f"Missing bar layout list {key}.")
+    for line in re.finditer(r"[^\n]*(?:\n|$)", source[start.end():end]):
+        stop = start.end() + line.end()
+        try:
+            tomllib.loads("items = " + source[start.end():stop])
+        except tomllib.TOMLDecodeError:
+            continue
+        newline = "\n" if source[stop - 1] == "\n" else ""
+        return source[:start.end()] + encoded + newline + source[stop:]
+    raise ValueError(f"Could not read bar layout list {key}.")
 
 
 def bar_save(source, values):
-    for key, value in values.items():
-        if key == "height":
-            value = int(value)
+    fields = {key: int(value) if key in ("height", "spacing", "icon_size") else value
+              for key, value in values.items() if key != "widgets"}
+    fields.update(values["widgets"])
+    existing = tomllib.loads(source)
+    for key, value in fields.items():
         encoded = str(value).lower() if isinstance(value, bool) else json.dumps(value, ensure_ascii=False)
-        if key in tomllib.loads(source):
-            source = set_option(source, key, encoded, r"[ \t]*=[ \t]*")
+        if key in existing and key in ZONES:
+            source = replace_bar_array(source, key, encoded)
+        elif key in existing:
+            source = set_option(source, key, encoded, r"[ \t]*=[ \t]*", "")
         else:
-            source = source.rstrip() + f"\n{key} = {encoded}\n"
-    tomllib.loads(source)
+            end = section_bounds(source, "")[1]
+            source = source[:end].rstrip() + f"\n{key} = {encoded}\n\n" + source[end:]
+    parse_settings(source)
     return source
 
 
@@ -332,15 +440,10 @@ def advanced_save(file, edited):
     if file == "river/rrwm.toml":
         return bindings_save("", edited)
     if file.endswith(".toml"):
-        data = tomllib.loads(edited)
         if file == "bar/settings.toml":
-            if data.get("position") not in ("top", "bottom"):
-                raise ValueError("Bar position must be top or bottom.")
-            height = data.get("height")
-            if type(height) is not int or not 30 <= height <= 96:
-                raise ValueError("Bar height must be between 30 and 96.")
-            if not isinstance(data.get("clock_format"), str):
-                raise ValueError("Keep a clock format for the bar.")
+            parse_settings(edited)
+        else:
+            tomllib.loads(edited)
     if file in ("river/init", "river/local.sh", "zsh/.zshrc", "zsh/local.zsh"):
         interpreter = "zsh" if file.startswith("zsh/") else "bash"
         check = subprocess.run([interpreter, "-n"], input=edited, text=True, capture_output=True)
@@ -469,36 +572,56 @@ def build_background(window):
         clear.set_sensitive(bool(path))
 
     def choose(_button):
-        dialog = Gtk.FileDialog(title="Choose a wallpaper", accept_label="Choose wallpaper")
+        picker = Gtk.Window(title="Choose a wallpaper", transient_for=window, modal=True,
+                            default_width=760, default_height=510)
+        chooser = Gtk.FileChooserWidget(action=Gtk.FileChooserAction.OPEN, vexpand=True)
         image_filter = Gtk.FileFilter(name="Pictures")
-        image_filter.add_mime_type("image/*")
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(image_filter)
-        dialog.set_filters(filters)
-        dialog.set_default_filter(image_filter)
+        image_filter.add_pixbuf_formats()
+        chooser.add_filter(image_filter)
+        chooser.set_filter(image_filter)
 
         current = image.get_text()
         pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
-        if current and Path(current).is_file():
-            dialog.set_initial_file(Gio.File.new_for_path(current))
-        elif pictures and Path(pictures).is_dir():
-            dialog.set_initial_folder(Gio.File.new_for_path(pictures))
+        try:
+            if current and Path(current).is_file():
+                chooser.set_file(Gio.File.new_for_path(current))
+            elif pictures and Path(pictures).is_dir():
+                chooser.set_current_folder(Gio.File.new_for_path(pictures))
+        except GLib.Error:
+            pass
 
-        def selected(dialog, result):
-            try:
-                chosen = dialog.open_finish(result)
-            except GLib.Error as error:
-                if not error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
-                    page.status.set_text(f"Could not open the wallpaper picker: {error.message}")
-                return
+        contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        contents.append(chooser)
+        footer = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_bottom=12)
+        message = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+        footer.append(message)
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda _: picker.close())
+        footer.append(cancel)
+        select = Gtk.Button(label="Choose wallpaper")
+        select.add_css_class("suggested-action")
+        footer.append(select)
+        contents.append(footer)
+
+        def select_file(_widget):
+            chosen = chooser.get_file()
             path = chosen.get_path() if chosen else None
-            if not path or "\n" in path or not Path(path).is_file():
-                page.status.set_text("Choose a picture saved on this computer.")
+            if not path or "\n" in path or "\r" in path or not Path(path).is_file():
+                message.set_text("Select an image file first.")
+                return
+            try:
+                Gdk.Texture.new_from_filename(path)
+            except GLib.Error:
+                message.set_text("This picture could not be opened. Try a PNG or JPEG.")
                 return
             image.set_text(path)
             page.status.set_text("Selected. Use Save changes to keep this wallpaper.")
+            picker.close()
 
-        dialog.open(window, None, selected)
+        select.connect("clicked", select_file)
+        picker.set_default_widget(select)
+        picker.set_child(contents)
+        picker.present()
 
     image.connect("changed", update_preview)
     clear.connect("clicked", lambda _: image.set_text(""))
@@ -552,7 +675,7 @@ def build_window(app):
 
     bar = Page("Status bar", "bar/settings.toml", bar_load, bar_save,
                "Saved. Bar changes take effect next sign-in.",
-               description="Choose where the bar sits and which items it shows.")
+               description="Add widgets to the left, center, or right. Use the arrows to change their order, or Move to… to change sides.")
     bar.field("enabled", "Show the bar", switch=True)
     bar.field("position", "Screen edge", options={"top": "Top", "bottom": "Bottom"})
     bar.field("height", "Height (px)", (30, 96, 1))
@@ -563,10 +686,15 @@ def build_window(app):
         "%I:%M %p": "12-hour time only",
     }
     bar.field("clock_format", "Clock style", options=clock_options)
-    bar.field("show_active_app", "Active app", switch=True)
-    bar.field("show_volume", "Volume button", switch=True)
-    bar.field("show_battery", "Battery level", switch=True)
-    bar.field("show_bluetooth", "Bluetooth button", switch=True)
+    bar.field("spacing", "Space between widgets (px)", (0, 24, 1))
+    bar.field("icon_size", "Icon size (px)", (12, 32, 1))
+    arrangement = WidgetLayout()
+    label = Gtk.Label(label="Widget layout", xalign=0)
+    label.add_css_class("title-3")
+    row = len(bar.fields)
+    bar.form.attach(label, 0, row, 2, 1)
+    bar.form.attach(arrangement, 0, row + 1, 2, 1)
+    bar.fields["widgets"] = arrangement
 
     touchpad = Page("Touchpad", "river/natural-scroll", touchpad_load, touchpad_save,
                    "Saved. Scroll direction changes the next time you sign in.",

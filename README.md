@@ -49,8 +49,15 @@ sudo pacman -Syu --needed gtk4-layer-shell python-gobject
 ```
 
 Run the second command from a River terminal to start the panel in the current
-session. Set position, height, clock format, or visible status items in
-`config/bar/settings.toml` and colors in `config/bar/style.css`. Set
+session. In **Dotfiles Home → Status bar**, add widgets to the left, center, or
+right, reorder them with the arrows, and move or remove them as needed.
+The catalog includes system monitors, microphone and speaker controls, and
+shortcuts for apps, files, screenshot, and lock. The same page controls
+height, spacing, icon size, the clock, and the screen edge. It applies on the
+next River login.
+
+For direct edits, the ordered `left`, `center`, and `right` lists live in
+`config/bar/settings.toml`. Colors live in `config/bar/style.css`. Set
 `enabled = false` to disable the panel on the next launch.
 
 ## Dotfiles Home
@@ -59,7 +66,7 @@ Click **Settings** in the bar or press **Super+W** to open Dotfiles Home.
 Choose a card for wallpaper, the status bar, windows, touchpad, terminal,
 launcher, or notifications. **Shortcuts** lists common actions and
 **Advanced** opens the profile’s configuration files for direct editing.
-The app needs `python-gobject` and `gtk4`.
+The wallpaper picker runs inside Dotfiles Home. The app needs `python-gobject` and `gtk4`.
 
 Use **Save changes** to apply a page’s edits. The page tells you whether to
 reopen an app, reload rrwm, or sign out and back in. **Undo last save** is
