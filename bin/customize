@@ -19,6 +19,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango
 
 from bar_config import DEFAULTS, PERFORMANCE_METRICS, WIDGETS, WORKSPACE_COUNT, ZONES, custom_widgets, parse_settings
 from input_config import parse_pointer_settings
+from theme_config import GROUPS, PALETTE, config_paths, field_value, set_field
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config"
@@ -145,10 +146,16 @@ class Page:
         self.fields[name] = control
         return control
 
+    def current_source(self):
+        return self.path.read_text() if self.path.exists() else ""
+
+    def write_source(self, source, _expected):
+        atomic_write(self.path, source)
+
     def refresh(self):
         self.original = None
         try:
-            current = self.path.read_text() if self.path.exists() else ""
+            current = self.current_source()
             if hasattr(self, "buffer"):
                 self.buffer.set_text(current)
             else:
@@ -180,7 +187,7 @@ class Page:
             self.status.set_text(str(error))
 
     def read_current(self):
-        current = self.path.read_text() if self.path.exists() else ""
+        current = self.current_source()
         if self.original != current:
             raise ValueError("Settings changed on disk. Select Discard edits to load the latest copy.")
         return current
@@ -194,7 +201,9 @@ class Page:
                 values = {}
                 for key, widget in self.fields.items():
                     if isinstance(widget, WidgetLayout):
-                        values[key] = widget.widgets
+                        values[key] = widget.get_layout()
+                    elif isinstance(widget, MetricSelection):
+                        values[key] = widget.get_metrics()
                     elif isinstance(widget, Gtk.Switch):
                         values[key] = widget.get_active()
                     elif isinstance(widget, Gtk.SpinButton):
@@ -210,7 +219,7 @@ class Page:
                         values[key] = widget.get_text().strip()
             result = self.encode(current, values)
             if result != current:
-                atomic_write(self.path, result)
+                self.write_source(result, current)
                 self.previous = (result, current)
                 self.undo_button.set_sensitive(True)
             self.refresh()
@@ -224,7 +233,7 @@ class Page:
             saved, previous = self.previous
             if saved != current:
                 raise ValueError("This file changed after your save. Undo is unavailable.")
-            atomic_write(self.path, previous)
+            self.write_source(previous, current)
             self.previous = None
             self.undo_button.set_sensitive(False)
             self.refresh()
@@ -233,25 +242,130 @@ class Page:
             self.status.set_text(str(error))
 
 
+class ThemePage(Page):
+    def __init__(self, apply_home_style):
+        super().__init__(
+            "Theming", "home/style.css", self.load_theme, self.encode_theme,
+            "Saved. The bar and wallpaper update automatically. Press Super+Shift+R for window changes. "
+            "Reopen Kitty, Fuzzel, or the lock screen. Notifications update at next sign-in.",
+            description="Copy a shared palette across your desktop, then adjust individual details.",
+        )
+        self.apply_home_style = apply_home_style
+        groups = self.form
+        groups.set_hexpand(True)
+        self.palette_keys = {role: f"palette_{role}" for role in PALETTE}
+
+        def group(title, row, expanded=False):
+            self.form = Gtk.Grid(column_spacing=18, row_spacing=10, margin_start=12, margin_top=10)
+            expander = Gtk.Expander(label=title, expanded=expanded, child=self.form, hexpand=True)
+            groups.attach(expander, 0, row, 1, 1)
+
+        group("Shared palette", 0, True)
+        for row, (role, (caption, _)) in enumerate(PALETTE.items()):
+            self.field(self.palette_keys[role], caption, picker=True, row=row)
+        apply_palette = Gtk.Button(label="Copy palette to all components", halign=Gtk.Align.START)
+        apply_palette.connect("clicked", self.copy_palette)
+        self.form.attach(apply_palette, 0, len(PALETTE), 2, 1)
+        for row, (title, (_, fields)) in enumerate(GROUPS.items(), start=1):
+            group(title, row)
+            for field_row, field in enumerate(fields):
+                control = self.field(field.key, field.label, bounds=field.bounds, options=field.options,
+                                     picker=field.role is not None, row=field_row)
+                if field.key in ("kitty_size", "kitty_opacity"):
+                    control.set_digits(1 if field.key == "kitty_size" else 2)
+        self.form = groups
+
+    def copy_palette(self, _button):
+        for _, fields in GROUPS.values():
+            for field in fields:
+                if field.role in PALETTE:
+                    self.fields[field.key].set_rgba(self.fields[self.palette_keys[field.role]].get_rgba())
+        self.status.set_text("Palette copied. Adjust any component below, then save.")
+
+    def current_source(self):
+        files = {}
+        for name in config_paths():
+            path = CONFIG / name
+            files[name] = path.read_text() if path.exists() else None
+        return json.dumps(files)
+
+    def write_source(self, source, expected):
+        updated = json.loads(source)
+        original = json.loads(expected)
+        changed = [name for name in updated if updated[name] != original[name]]
+        if self.current_source() != expected:
+            raise ValueError("Theme settings changed on disk. Select Discard edits to load the latest copy.")
+        written = []
+        try:
+            for name in changed:
+                path = CONFIG / name
+                self.write_theme_file(path, updated[name])
+                written.append(name)
+        except OSError as error:
+            for name in reversed(written):
+                self.write_theme_file(CONFIG / name, original[name])
+            raise error
+        if "home/style.css" in changed:
+            self.apply_home_style()
+
+    @staticmethod
+    def write_theme_file(path, contents):
+        if contents is None:
+            path.unlink(missing_ok=True)
+        else:
+            atomic_write(path, contents)
+
+    @staticmethod
+    def load_theme(source):
+        files = json.loads(source)
+        values = {}
+        palette = {role: default for role, (_, default) in PALETTE.items()}
+        palette_fields = {"bar_background", "bar_surface", "bar_foreground", "bar_muted",
+                          "bar_border", "bar_accent", "bar_accent_text", "window_resize", "mako_urgent"}
+        for path, fields in GROUPS.values():
+            for field in fields:
+                value = field_value(files[path] or "", field, section_bounds)
+                if field.bounds:
+                    try:
+                        number = float(value)
+                    except (TypeError, ValueError):
+                        number = float(field.default)
+                    low, high, _ = field.bounds
+                    value = str(number) if low <= number <= high else field.default
+                values[field.key] = value
+                if field.key in palette_fields:
+                    palette[field.role] = value
+        values.update({f"palette_{role}": value for role, value in palette.items()})
+        return values
+
+    @staticmethod
+    def encode_theme(source, values):
+        files = json.loads(source)
+        original_values = ThemePage.load_theme(source)
+        for path, fields in GROUPS.values():
+            for field in fields:
+                value = values[field.key]
+                original = original_values[field.key]
+                if field.bounds:
+                    unchanged = float(value) == float(original)
+                else:
+                    unchanged = value == original
+                if not unchanged:
+                    files[path] = set_field(files[path] or "", field, value, section_bounds)
+        for path in ("river/rrwm.toml", "starship.toml"):
+            tomllib.loads(files[path])
+        return json.dumps(files)
+
+
 def desktop_load(source):
-    data = tomllib.loads(source)
-    return {
-        "layout": data["input"]["keyboard"]["layout"],
-        "gaps": data["window"]["gaps"],
-        "smart_borders": data["window"]["smart_borders"] == "true",
-        "enable": data["animations"]["enable"] == "true",
-    }
+    return {"layout": tomllib.loads(source)["input"]["keyboard"]["layout"]}
 
 
 def desktop_save(source, values):
-    if not re.fullmatch(r"[a-zA-Z0-9_,+-]+", values["layout"]):
+    layout = values["layout"]
+    if not re.fullmatch(r"[a-zA-Z0-9_,+-]+", layout):
         raise ValueError("Enter an XKB layout such as us, be, or us,de.")
-    for section, key in (("input.keyboard", "layout"), ("window", "gaps"),
-                         ("window", "smart_borders"), ("animations", "enable")):
-        value = values[key]
-        if isinstance(value, bool):
-            value = str(value).lower()
-        source = set_option(source, key, json.dumps(value), r"\s*=\s*", section)
+    source = set_option(source, "layout", json.dumps(layout), r"[ \t]*=[ \t]*", "input.keyboard")
     tomllib.loads(source)
     return source
 
@@ -637,6 +751,7 @@ def build_advanced():
         "Local startup overrides": "river/local.sh",
         "Bar settings": "bar/settings.toml",
         "Bar stylesheet": "bar/style.css",
+        "Dotfiles Home stylesheet": "home/style.css",
         "Terminal": "kitty/kitty.conf",
         "Terminal overrides": "kitty/local.conf",
         "Launcher": "fuzzel/fuzzel.ini",
@@ -917,6 +1032,7 @@ ACTIONS = {
     "spawn": "Open an app or run a program",
     "shell": "Run a shell command",
     "focus": "Focus a window or workspace",
+    "next_window": "Focus the next window in screen order",
     "next_workspace": "Switch to the next workspace",
     "previous_workspace": "Switch to the previous workspace",
     "move": "Move a window",
@@ -1238,14 +1354,25 @@ def build_keybinds(window, stack):
 def build_window(app):
     window = Gtk.ApplicationWindow(application=app, title="Dotfiles Home")
     window.set_default_size(880, 650)
-    placement_css = Gtk.CssProvider()
-    placement_css.load_from_string("""
-        .widget-row { border-top: 2px solid transparent; border-bottom: 2px solid transparent; }
-        .widget-row.drop-before { border-top-color: #80d4c4; }
-        .widget-row.drop-after { border-bottom-color: #80d4c4; }
-    """)
+    window.add_css_class("dotfiles-home")
+    home_css = Gtk.CssProvider()
+
+    def apply_home_style():
+        source = (CONFIG / "home/style.css").read_text()
+        selectors = {
+            "home_background": (".dotfiles-home", "background-color"),
+            "home_foreground": (".dotfiles-home", "color"),
+            "home_accent": (".dotfiles-home .suggested-action", "background-color"),
+            "home_accent_text": (".dotfiles-home .suggested-action", "color"),
+        }
+        for name, (selector, prop) in selectors.items():
+            if re.search(rf"(?m)^@define-color {name} +#[0-9a-fA-F]{{6}};", source):
+                source += f"\n{selector} {{ {prop}: @{name}; }}\n"
+        home_css.load_from_string(source)
+
+    apply_home_style()
     Gtk.StyleContext.add_provider_for_display(
-        Gdk.Display.get_default(), placement_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        Gdk.Display.get_default(), home_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
     )
     stack = Gtk.Stack(hexpand=True, vexpand=True)
     sidebar = Gtk.StackSidebar(stack=stack)
@@ -1256,36 +1383,14 @@ def build_window(app):
     shell.append(stack)
     window.set_child(shell)
 
-    desktop = Page("Windows and keyboard", "river/rrwm.toml", desktop_load, desktop_save,
-                   "Saved. Press Super+Shift+R to apply window changes. Keyboard layout applies next sign-in.",
-                   description="Adjust how windows fit together and which keyboard layout River uses.")
+    desktop = Page("Keyboard layout", "river/rrwm.toml", desktop_load, desktop_save,
+                   "Saved. Keyboard layout applies next sign-in.")
     desktop.field("layout", "Keyboard layout", options={
         "us": "English (US)", "gb": "English (UK)", "be": "Belgian", "fr": "French",
         "de": "German", "es": "Spanish", "nl": "Dutch",
     })
-    desktop.field("gaps", "Window gaps (px)", (0, 40, 1))
-    desktop.field("smart_borders", "Hide borders around a single window", switch=True)
-    desktop.field("enable", "Animations", switch=True)
-
+    theme = ThemePage(apply_home_style)
     background = build_background(window)
-
-    load, save = text_settings(("font_family", "font_size", "window_padding_width",
-                                "background", "foreground", "cursor"), r"[ \t]+")
-    terminal = Page("Kitty terminal", "kitty/kitty.conf", load, save,
-                    "Saved. Open a new Kitty window to see the changes.")
-    terminal.field("font_family", "Font family")
-    terminal.field("font_size", "Font size", (6, 48, 0.5)).set_digits(1)
-    terminal.field("window_padding_width", "Padding (px)", (0, 40, 1))
-    terminal.field("background", "Background color", picker=True)
-    terminal.field("foreground", "Text color", picker=True)
-    terminal.field("cursor", "Cursor color", picker=True)
-
-    load, save = text_settings(("font", "width", "lines"), r"\s*=\s*", "main")
-    launcher = Page("Fuzzel launcher", "fuzzel/fuzzel.ini", load, save,
-                    "Saved. Open Fuzzel with Super+R to see the changes.")
-    launcher.field("font", "Font")
-    launcher.field("width", "Width (characters)", (10, 100, 1))
-    launcher.field("lines", "Visible results", (3, 30, 1))
 
     bar = Page("Status bar", "bar/settings.toml", bar_load, bar_save,
                "Saved. Your bar will refresh automatically.",
@@ -1335,19 +1440,35 @@ def build_window(app):
     pages = [
         ("Background", background.widget, "Pick a wallpaper or a solid color", "preferences-desktop-wallpaper-symbolic"),
         ("Status bar", bar.widget, "Choose the bar’s position and what appears on it", "view-more-horizontal-symbolic"),
-        ("Windows", desktop.widget, "Change spacing, animations, and keyboard layout", "view-dual-symbolic"),
+        ("Theming", theme.widget, "Set shared colors and style your desktop and apps", "applications-graphics-symbolic"),
+        ("Keyboard layout", desktop.widget, "Choose your keyboard layout", "input-keyboard-symbolic"),
         ("Mouse and touchpad", touchpad.widget, "Change sensitivity, scrolling, acceleration, and pointer size", "input-touchpad-symbolic"),
         ("Keybinds", keybinds, "Find and edit the keys for common actions", "preferences-desktop-keyboard-shortcuts-symbolic"),
-        ("Terminal", terminal.widget, "Pick colors and adjust the font size", "utilities-terminal-symbolic"),
-        ("Launcher", launcher.widget, "Change how the app picker looks", "view-app-grid-symbolic"),
         ("Notifications", notifications.widget, "Choose how long messages stay on screen", "preferences-system-notifications-symbolic"),
         ("Advanced", advanced, "Edit configuration files directly", "document-properties-symbolic"),
     ]
     stack.add_titled(build_home(stack, pages), "home", "Home")
     for name, widget, _, _ in pages:
         stack.add_titled(widget, name.lower(), name)
-    for page in (background, bar, desktop, touchpad, terminal, launcher, notifications):
+    for page in (background, bar, desktop, touchpad, theme, notifications):
         page.refresh()
+
+    appearance_pages = {
+        "background": background, "keyboard layout": desktop,
+        "theming": theme, "notifications": notifications,
+    }
+
+    def refresh_shared_settings(*_args):
+        page = appearance_pages.get(stack.get_visible_child_name())
+        if page is None:
+            return
+        try:
+            if page.current_source() != page.original:
+                page.refresh()
+        except OSError as error:
+            page.status.set_text(str(error))
+
+    stack.connect("notify::visible-child-name", refresh_shared_settings)
     stack.set_visible_child_name("home")
     window.present()
 

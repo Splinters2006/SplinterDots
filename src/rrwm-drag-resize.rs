@@ -84,20 +84,162 @@ impl TileArrangement {
         dragged: &ObjectId,
         target: Option<&ObjectId>,
     ) -> bool {
-        if !self.same_area(area) {
+        let Some(mut windows) = self.current_windows(tree, area) else {
             return false;
-        }
-        let mut windows = std::collections::HashMap::new();
-        collect_current_windows(tree, &mut windows);
-        if windows.len() != self.root.len() || !self.root.has_windows(&windows) {
-            // A window opened or closed during the drag. Keep the live tree.
-            return false;
-        }
+        };
         if let Some(target) = target {
             self.root.swap(dragged, target, area);
         }
         *tree = self.root.build(&mut windows, area);
         true
+    }
+
+    pub fn orient_pair(
+        &mut self,
+        tree: &mut LayoutNode,
+        area: Geometry,
+        dragged: &ObjectId,
+        target: &ObjectId,
+        edge: DropEdge,
+    ) -> bool {
+        let Some(mut windows) = self.current_windows(tree, area) else {
+            return false;
+        };
+        if !self.root.orient_pair(dragged, target, area, edge) {
+            return false;
+        }
+        *tree = self.root.build(&mut windows, area);
+        true
+    }
+
+    pub fn drop_on_output(
+        &self,
+        tree: &mut LayoutNode,
+        area: Geometry,
+        output: Geometry,
+        dragged: &ObjectId,
+        point: (i32, i32),
+    ) -> bool {
+        let count = self.root.len();
+        if count < 3 || !self.root.contains(dragged) {
+            return false;
+        }
+        let (horizontal, vertical) = output_drop_edges(point, area, output, count == 3);
+        let Some(edge) = horizontal.or(vertical) else {
+            return false;
+        };
+        let corner = horizontal.is_some() && vertical.is_some();
+        let pull_out = !corner && self.root.is_linear(edge.perpendicular_axis());
+        let edge_tile = if count > 3 && !corner && !pull_out && !self.root.is_linear(edge.axis()) {
+            self.full_span_edge_tile(area, edge)
+                .filter(|target| *target != dragged)
+        } else {
+            None
+        };
+        if count != 3 && !pull_out && edge_tile.is_none() {
+            return false;
+        }
+        let Some(mut windows) = self.current_windows(tree, area) else {
+            return false;
+        };
+        if pull_out || edge_tile.is_some() {
+            let moved = windows[dragged].clone();
+            let original = self.root.build(&mut windows, area);
+            let Some(mut stack) = LayoutNode::remove_at(original, dragged) else {
+                return false;
+            };
+            if let Some(target) = edge_tile {
+                if !insert_at_edge(&mut stack, target, dragged, moved, edge) {
+                    return false;
+                }
+                *tree = stack;
+                return true;
+            }
+            let moved = LayoutNode::Window(moved);
+            let (first, second) = if edge.leading() {
+                (moved, stack)
+            } else {
+                (stack, moved)
+            };
+            *tree = make_split(edge.axis(), 0.5, first, second);
+            return true;
+        }
+        let mut tiles = Vec::with_capacity(3);
+        self.root.collect_positions(area, &mut tiles);
+        tiles.retain(|(id, _)| *id != dragged);
+
+        let dragged = LayoutNode::Window(windows.remove(dragged).expect("validated tile"));
+        if let (Some(side), Some(end)) = (horizontal, vertical) {
+            // Keep the tile farthest from the drop side as the full-height column.
+            tiles.sort_by_key(|(_, tile)| {
+                let center = i64::from(tile.x) * 2 + i64::from(tile.w);
+                (if side.leading() { -center } else { center }, tile.y)
+            });
+            let far = LayoutNode::Window(windows.remove(tiles[0].0).expect("validated tile"));
+            let near = LayoutNode::Window(windows.remove(tiles[1].0).expect("validated tile"));
+            let (top, bottom) = if end.leading() {
+                (dragged, near)
+            } else {
+                (near, dragged)
+            };
+            let pair = make_split(SplitType::Horizontal, 0.5, top, bottom);
+            let (left, right) = if side.leading() {
+                (pair, far)
+            } else {
+                (far, pair)
+            };
+            *tree = make_split(SplitType::Vertical, 0.5, left, right);
+        } else {
+            let axis = edge.axis();
+            tiles.sort_by_key(|(_, tile)| match axis {
+                SplitType::Horizontal => (tile.y, tile.x),
+                SplitType::Vertical => (tile.x, tile.y),
+            });
+            let first = LayoutNode::Window(windows.remove(tiles[0].0).expect("validated tile"));
+            let second = LayoutNode::Window(windows.remove(tiles[1].0).expect("validated tile"));
+            let (first, second, third) = if edge.leading() {
+                (dragged, first, second)
+            } else {
+                (first, second, dragged)
+            };
+            *tree = make_split(axis, 1.0 / 3.0, first, make_split(axis, 0.5, second, third));
+        }
+        true
+    }
+
+    fn full_span_edge_tile(&self, area: Geometry, edge: DropEdge) -> Option<&ObjectId> {
+        let midpoint = (area.x + area.w / 2, area.y + area.h / 2);
+        let point = match edge {
+            DropEdge::Left => (area.x, midpoint.1),
+            DropEdge::Right => (area.x + area.w - 1, midpoint.1),
+            DropEdge::Top => (midpoint.0, area.y),
+            DropEdge::Bottom => (midpoint.0, area.y + area.h - 1),
+        };
+        let (id, tile) = self.root.tile_at(area, point)?;
+        (along(tile, edge.perpendicular_axis()) == along(area, edge.perpendicular_axis()))
+            .then_some(id)
+    }
+
+    fn current_windows(
+        &self,
+        tree: &LayoutNode,
+        area: Geometry,
+    ) -> Option<std::collections::HashMap<ObjectId, WindowData>> {
+        if !self.same_area(area) {
+            return None;
+        }
+        let mut windows = std::collections::HashMap::new();
+        collect_current_windows(tree, &mut windows);
+        (windows.len() == self.root.len() && self.root.has_windows(&windows)).then_some(windows)
+    }
+
+    pub fn drop_target(
+        &self,
+        point: (i32, i32),
+        dragged: &ObjectId,
+    ) -> Option<(ObjectId, Option<DropEdge>)> {
+        let (target, tile) = self.root.tile_at(self.area, point)?;
+        (target != dragged).then(|| (target.clone(), drop_edge(point, tile)))
     }
 }
 
@@ -296,6 +438,94 @@ impl TileSnapshot {
         }
     }
 
+    fn collect_positions<'a>(&'a self, area: Geometry, tiles: &mut Vec<(&'a ObjectId, Geometry)>) {
+        match self {
+            Self::Leaf(id) => tiles.push((id, area)),
+            Self::Split {
+                kind,
+                coordinate,
+                first,
+                second,
+                ..
+            } => {
+                let (a, b) = partition(area, *kind, *coordinate);
+                first.collect_positions(a, tiles);
+                second.collect_positions(b, tiles);
+            }
+        }
+    }
+
+    fn tile_at(&self, area: Geometry, point: (i32, i32)) -> Option<(&ObjectId, Geometry)> {
+        if point.0 < area.x
+            || point.0 >= area.x + area.w
+            || point.1 < area.y
+            || point.1 >= area.y + area.h
+        {
+            return None;
+        }
+        match self {
+            Self::Leaf(id) => Some((id, area)),
+            Self::Split {
+                kind,
+                coordinate,
+                first,
+                second,
+                ..
+            } => {
+                let (a, b) = partition(area, *kind, *coordinate);
+                first.tile_at(a, point).or_else(|| second.tile_at(b, point))
+            }
+        }
+    }
+
+    fn orient_pair(
+        &mut self,
+        dragged: &ObjectId,
+        target: &ObjectId,
+        area: Geometry,
+        edge: DropEdge,
+    ) -> bool {
+        let Self::Split {
+            kind,
+            coordinate,
+            first,
+            second,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let (a, b) = partition(area, *kind, *coordinate);
+        if first.contains(dragged) && first.contains(target) {
+            return first.orient_pair(dragged, target, a, edge);
+        }
+        if second.contains(dragged) && second.contains(target) {
+            return second.orient_pair(dragged, target, b, edge);
+        }
+        let (Self::Leaf(left), Self::Leaf(right)) = (&**first, &**second) else {
+            return false;
+        };
+        let dragged_first = left == dragged && right == target;
+        if !dragged_first && !(right == dragged && left == target) {
+            return false;
+        }
+
+        let new_kind = edge.axis();
+        let (old_start, old_span) = along(area, *kind);
+        let (start, span) = along(area, new_kind);
+        if old_span < 2 || span < 2 {
+            return false;
+        }
+        let mut share = f64::from(*coordinate - old_start) / f64::from(old_span);
+        if dragged_first != edge.leading() {
+            std::mem::swap(first, second);
+            share = 1.0 - share;
+        }
+        *kind = new_kind;
+        *coordinate = start + ((share * f64::from(span)).round() as i32).clamp(1, span - 1);
+        true
+    }
+
     fn swap(&mut self, one: &ObjectId, two: &ObjectId, area: Geometry) {
         let Self::Split {
             kind,
@@ -380,6 +610,18 @@ impl TileSnapshot {
         }
     }
 
+    fn is_linear(&self, axis: SplitType) -> bool {
+        match self {
+            Self::Leaf(_) => true,
+            Self::Split {
+                kind,
+                first,
+                second,
+                ..
+            } => *kind == axis && first.is_linear(axis) && second.is_linear(axis),
+        }
+    }
+
     fn len(&self) -> usize {
         match self {
             Self::Leaf(_) => 1,
@@ -397,12 +639,12 @@ impl TileSnapshot {
     }
 
     fn build(
-        self,
+        &self,
         windows: &mut std::collections::HashMap<ObjectId, WindowData>,
         area: Geometry,
     ) -> LayoutNode {
         match self {
-            Self::Leaf(id) => LayoutNode::Window(windows.remove(&id).expect("validated tile")),
+            Self::Leaf(id) => LayoutNode::Window(windows.remove(id).expect("validated tile")),
             Self::Split {
                 kind,
                 coordinate,
@@ -410,10 +652,10 @@ impl TileSnapshot {
                 second,
                 ..
             } => {
-                let (a, b) = partition(area, kind, coordinate);
+                let (a, b) = partition(area, *kind, *coordinate);
                 LayoutNode::Container {
-                    split_type: kind,
-                    ratio: ratio_at(area, kind, coordinate),
+                    split_type: *kind,
+                    ratio: ratio_at(area, *kind, *coordinate),
                     left_child: Box::new(first.build(windows, a)),
                     right_child: Box::new(second.build(windows, b)),
                 }
@@ -447,6 +689,68 @@ pub enum DropEdge {
     Right,
     Top,
     Bottom,
+}
+
+impl DropEdge {
+    fn axis(self) -> SplitType {
+        match self {
+            Self::Left | Self::Right => SplitType::Vertical,
+            Self::Top | Self::Bottom => SplitType::Horizontal,
+        }
+    }
+
+    fn perpendicular_axis(self) -> SplitType {
+        match self.axis() {
+            SplitType::Vertical => SplitType::Horizontal,
+            SplitType::Horizontal => SplitType::Vertical,
+        }
+    }
+
+    fn leading(self) -> bool {
+        matches!(self, Self::Left | Self::Top)
+    }
+}
+
+fn make_split(kind: SplitType, ratio: f32, first: LayoutNode, second: LayoutNode) -> LayoutNode {
+    LayoutNode::Container {
+        split_type: kind,
+        ratio,
+        left_child: Box::new(first),
+        right_child: Box::new(second),
+    }
+}
+
+fn output_drop_edges(
+    (x, y): (i32, i32),
+    area: Geometry,
+    output: Geometry,
+    corner_snap: bool,
+) -> (Option<DropEdge>, Option<DropEdge>) {
+    if x < output.x || x >= output.x + output.w || y < output.y || y >= output.y + output.h {
+        return (None, None);
+    }
+    // Measure from the tiling area so reserved space such as the bar counts.
+    let left = x - area.x;
+    let right = area.x + area.w - 1 - x;
+    let top = y - area.y;
+    let bottom = area.y + area.h - 1 - y;
+    let (side_distance, side) = if left <= right {
+        (left, DropEdge::Left)
+    } else {
+        (right, DropEdge::Right)
+    };
+    let (end_distance, end) = if top <= bottom {
+        (top, DropEdge::Top)
+    } else {
+        (bottom, DropEdge::Bottom)
+    };
+    if corner_snap && side_distance < 64.min(area.w / 4) && end_distance < 64.min(area.h / 4) {
+        return (Some(side), Some(end));
+    }
+    (
+        (side_distance < 32.min(area.w / 4)).then_some(side),
+        (end_distance < 32.min(area.h / 4)).then_some(end),
+    )
 }
 
 pub fn drop_edge(point: (i32, i32), tile: Geometry) -> Option<DropEdge> {
@@ -492,16 +796,39 @@ pub fn split_on_drop(
     let Some(mut layout) = LayoutNode::remove_at(saved, dragged) else {
         return false;
     };
-    let axis = match edge {
-        DropEdge::Left | DropEdge::Right => SplitType::Vertical,
-        DropEdge::Top | DropEdge::Bottom => SplitType::Horizontal,
-    };
-    if !layout.insert_at(target, window, axis, None) {
+    if !insert_at_edge(&mut layout, target, dragged, window, edge) {
         return false;
-    }
-    if matches!(edge, DropEdge::Left | DropEdge::Top) {
-        LayoutNode::swap_windows(&mut layout, dragged, target);
     }
     *tree = layout;
     true
+}
+
+fn insert_at_edge(
+    tree: &mut LayoutNode,
+    target: &ObjectId,
+    dragged: &ObjectId,
+    window: WindowData,
+    edge: DropEdge,
+) -> bool {
+    if !tree.insert_at(target, window, edge.axis(), Some(0.5)) {
+        return false;
+    }
+    if edge.leading() {
+        LayoutNode::swap_windows(tree, dragged, target);
+    }
+    true
+}
+
+pub fn next_window_in_screen_order(
+    windows: &mut [(ObjectId, Geometry)],
+    current: Option<&ObjectId>,
+) -> Option<ObjectId> {
+    if windows.is_empty() {
+        return None;
+    }
+    windows.sort_by_key(|(_, geometry)| (geometry.y, geometry.x));
+    let index = current
+        .and_then(|id| windows.iter().position(|(candidate, _)| candidate == id))
+        .map_or(0, |index| (index + 1) % windows.len());
+    Some(windows[index].0.clone())
 }

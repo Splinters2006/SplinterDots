@@ -7,7 +7,12 @@ binary="$cache/touchpad-scroll"
 source_file="$root/src/touchpad-scroll.c"
 
 if [[ ! -x "$binary" || "$source_file" -nt "$binary" || "$0" -nt "$binary" ]]; then
-    protocol_dir=$(pkg-config --variable=pkgdatadir river-protocols)/stable
+    protocol_root=$(pkg-config --variable=pkgdatadir river-protocols)
+    if [[ -z "$protocol_root" ]]; then
+        printf '%s\n' 'River protocol files are missing. Install the Arch river package.' >&2
+        exit 1
+    fi
+    protocol_dir="$protocol_root/stable"
     mkdir -p -- "$cache"
     build=$(mktemp -d "$cache/touchpad-scroll.XXXXXXXX")
     trap 'rm -rf -- "$build"' EXIT
@@ -23,4 +28,6 @@ if [[ ! -x "$binary" || "$source_file" -nt "$binary" || "$0" -nt "$binary" ]]; t
     rmdir -- "$build" 2>/dev/null || true
 fi
 
-"$binary" "$@"
+if [[ ${1:-} != --build-only ]]; then
+    exec "$binary" "$@"
+fi

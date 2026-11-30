@@ -241,10 +241,11 @@ def main():
             widget.connect("clicked", lambda _: spawn(command))
             return widget
 
+        bluetooth = "overskride" if shutil.which("overskride") else "blueman-manager"
         commands = {
             "apps": ("Apps", "view-app-grid-symbolic", "Open Fuzzel", ["fuzzel"]),
             "settings": ("Settings", "emblem-system-symbolic", "Open Dotfiles Home", [str(ROOT / "bin/customize")]),
-            "bluetooth": (None, "bluetooth-symbolic", "Open Overskride", ["overskride"]),
+            "bluetooth": (None, "bluetooth-symbolic", "Bluetooth settings", [bluetooth]),
             "terminal": (None, "utilities-terminal-symbolic", "Open terminal", ["kitty"]),
             "files": (None, "system-file-manager-symbolic", "Open home folder", ["thunar", str(Path.home())]),
             "browser": (None, "web-browser-symbolic", "Open Zen Browser", ["zen-browser"]),
@@ -325,12 +326,12 @@ def main():
             return row
 
         def workspaces_widget():
-            row = Gtk.Box(spacing=4)
+            row = Gtk.Box(spacing=2)
+            row.add_css_class("workspaces")
             buttons = []
             display = os.environ["WAYLAND_DISPLAY"]
             for index in range(1, WORKSPACE_COUNT + 1):
                 widget = Gtk.Button(label=str(index), tooltip_text=f"Workspace {index}", sensitive=False)
-                widget.add_css_class("bubble")
                 widget.add_css_class("workspace")
                 widget.connect("clicked", lambda _, number=index:
                                Thread(target=focus_workspace, args=(display, number), daemon=True).start())

@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+version=0.5.2
+state="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/arch-dotfiles"
+if (( $# > 1 )); then
+    printf 'Usage: %s [path-to-unmodified-river-%s-source]\n' "$0" "$version" >&2
+    exit 2
+fi
+zig_version=0.17.1
+
+install_zig() (
+    set -euo pipefail
+    arch=$(uname -m)
+    case "$arch" in
+        x86_64) sha256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a ;;
+        aarch64) sha256=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795 ;;
+        *) printf 'No bundled download for %s. Set ZIG to a Zig %s executable.\n' "$arch" "$zig_version" >&2; exit 1 ;;
+    esac
+    opt="$HOME/.local/opt"
+    release="zig-$arch-linux-$zig_version"
+    mkdir -p -- "$opt"
+    exec 8>"$opt/.splinterdots-zig.lock"
+    flock 8
+    if [[ ! -x "$opt/$release/zig" ]]; then
+        staging=$(mktemp -d "$opt/.zig.XXXXXXXX")
+        trap 'rm -rf -- "$staging"' EXIT
+        curl -fL --retry 3 "https://ziglang.org/download/$zig_version/$release.tar.xz" \
+            -o "$staging/$release.tar.xz"
+        if ! printf '%s  %s\n' "$sha256" "$release.tar.xz" | (cd -- "$staging" && sha256sum --check --status); then
+            printf 'Zig %s download failed its SHA-256 check.\n' "$zig_version" >&2
+            exit 1
+        fi
+        tar -xJf "$staging/$release.tar.xz" -C "$staging"
+        test "$("$staging/$release/zig" version)" = "$zig_version"
+        mv -T -- "$staging/$release" "$opt/$release"
+    fi
+    printf '%s\n' "$opt/$release/zig"
+)
+
+if [[ -n "${ZIG:-}" ]]; then
+    zig_command=$ZIG
+elif command -v zig >/dev/null && [[ "$(zig version)" == "$zig_version" ]]; then
+    zig_command=zig
+else
+    zig_command=$(install_zig)
+fi
+if ! command -v "$zig_command" >/dev/null; then
+    printf 'Zig executable not found at %s.\n' "$zig_command" >&2
+    exit 1
+fi
+zig_command=$(realpath -- "$(command -v "$zig_command")")
+actual_zig_version=$("$zig_command" version)
+if [[ "$actual_zig_version" != "$zig_version" ]]; then
+    printf 'River %s requires Zig %s for this build. Found %s. Run without ZIG to use the pinned toolchain.\n' \
+        "$version" "$zig_version" "$actual_zig_version" >&2
+    exit 1
+fi
+
+mkdir -p -- "$cache"
+work=$(mktemp -d "$cache/river-opacity.XXXXXXXX")
+staged=
+cleanup() {
+    if [[ -n "$staged" ]]; then
+        rm -f -- "$staged"
+    fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+if (( $# )); then
+    cp -a -- "$1/." "$work/source"
+else
+    git -c advice.detachedHead=false clone --depth 1 --branch "v$version" https://github.com/riverwm/river.git "$work/source"
+    if [[ "$(git -C "$work/source" rev-parse HEAD)" != 872d9a4938625559e4e03662af985f38e6037d91 ]]; then
+        printf 'River %s source did not match the expected commit.\n' "$version" >&2
+        exit 1
+    fi
+fi
+src="$work/source"
+cp -- "$src/protocol/river-window-management-v1.xml" "$work/window-management-v6.xml"
+python3 "$root/src/river-opacity-protocol.py" "$src/protocol/river-window-management-v1.xml"
+cp -- "$root/src/river-drag-opacity.c" "$src/river/splinter-drag-opacity.c"
+python3 - "$src" <<'PYTHON'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+
+def replace(file, old, new):
+    path = root / file
+    source = path.read_text()
+    if source.count(old) != 1:
+        raise SystemExit(f"River 0.5.2 patch anchor missing or ambiguous in {file}: {old.strip()}")
+    path.write_text(source.replace(old, new, 1))
+
+replace("build.zig", 'scanner.generate("river_window_manager_v1", 6);',
+        'scanner.generate("river_window_manager_v1", 7);')
+replace("build.zig", '        river.root_module.addCSourceFile(.{',
+        '''        river.root_module.addCSourceFile(.{
+            .file = b.path("river/splinter-drag-opacity.c"),
+            .flags = &.{"-std=c99"},
+        });
+        river.root_module.addCSourceFile(.{''')
+replace("river/Window.zig", "const log = std.log.scoped(.wm);",
+        """extern fn splinter_set_drag_opacity(node: *wlr.SceneNode, opacity: f32) void;
+
+const log = std.log.scoped(.wm);""")
+replace("river/Window.zig", "    content_clip: wlr.Box,",
+        "    content_clip: wlr.Box,\n    dragging: bool = false,")
+replace("river/Window.zig", "rendering_requested: RenderingRequested = .init,",
+        "rendering_requested: RenderingRequested = .init,\ndrag_opacity_applied: bool = false,")
+replace("river/Window.zig", "        .set_dimension_bounds => |args| {",
+        """        .splinter_drag_opacity => |args| {
+            if (!server.wm.ensureRendering()) return;
+            rendering_requested.dragging = args.enabled != 0;
+        },
+        .set_dimension_bounds => |args| {""")
+replace("river/Window.zig", "fn drawBorders(window: *Window) void {",
+        """pub fn applyDragOpacity(window: *Window) void {
+    const dragging = window.rendering_requested.dragging;
+    if (!dragging and !window.drag_opacity_applied) return;
+    const opacity: f32 = if (dragging) 0.5 else 1.0;
+    splinter_set_drag_opacity(&window.tree.node, opacity);
+    splinter_set_drag_opacity(&window.popup_tree.node, opacity);
+    // If hidden, keep the restore pending until buffers are traversable again.
+    window.drag_opacity_applied = dragging or window.rendering_requested.hidden or window.state == .init;
+}
+
+fn drawBorders(window: *Window) void {""")
+replace("river/WindowManager.zig", "river.WindowManagerV1, 6, *WindowManager",
+        "river.WindowManagerV1, 7, *WindowManager")
+replace("river/WindowManager.zig", "    server.om.commitOutputState();",
+        """    {
+        var it = wm.windows.iterator();
+        while (it.next()) |window| window.applyDragOpacity();
+    }
+    server.om.commitOutputState();""")
+PYTHON
+
+(
+    cd -- "$src"
+    "$zig_command" build --release=safe -Dxwayland=true -Dman-pages=false \
+        -Dversion-string="$version-splinter-opacity" --prefix "$work/install"
+)
+"$work/install/bin/river" -version
+RRWM_RIVER_OPACITY_PROTOCOL="$work/window-management-v6.xml" "$root/bin/build-rrwm-hover"
+mkdir -p -- "$state"
+install -m644 "$work/window-management-v6.xml" "$state/river-opacity-protocol.xml"
+staged=$(mktemp "$state/.river-opacity.XXXXXXXX")
+install -m755 "$work/install/bin/river" "$staged"
+mv -T -- "$staged" "$state/river-opacity"
+printf '%s\n' 'Patched River installed for the SplinterDots profile. Restart River to use it.'

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' 'Usage: ./install [--skip-drag-opacity]' \
+        'Run as your regular user on an installed Arch Linux system with internet access and sudo.' \
+        'Use --skip-drag-opacity to build rrwm without building the optional compositor.' \
+        'The checkout is used directly. Start River afterward from a TTY with the printed command.'
+}
+
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    usage
+    exit 0
+fi
+build_opacity=1
+if [[ ${1:-} == --skip-drag-opacity ]]; then
+    build_opacity=0
+    shift
+fi
+if (( $# )); then
+    usage >&2
+    exit 2
+fi
+if (( EUID == 0 )); then
+    printf '%s\n' 'Run ./install as the user who will use the desktop. It calls sudo for system setup.' >&2
+    exit 1
+fi
+if ! command -v pacman >/dev/null || ! command -v sudo >/dev/null; then
+    printf '%s\n' 'This installer requires Arch Linux with pacman and sudo.' >&2
+    exit 1
+fi
+
+root=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")
+launcher="$HOME/.local/bin/splinterdots"
+rrwm_config="$HOME/.config/river/rrwm.toml"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles"
+
+check_link() {
+    local link=$1 target=$2
+    if [[ -L "$link" && "$(readlink -f -- "$link")" == "$target" ]]; then
+        return
+    fi
+    if [[ -e "$link" || -L "$link" ]]; then
+        printf 'Existing entry at %s. Move it aside before installing.\n' "$link" >&2
+        exit 1
+    fi
+}
+
+link_file() {
+    local link=$1 target=$2
+    if [[ ! -L "$link" ]]; then
+        ln -sT -- "$target" "$link"
+    fi
+}
+
+check_link "$launcher" "$root/bin/profile"
+check_link "$rrwm_config" "$root/config/river/rrwm.toml"
+for directory in kitty fuzzel mako river swaylock; do
+    check_link "$state/desktop-config/$directory" "$root/config/$directory"
+done
+
+packages=(
+    river xorg-xwayland
+    zsh starship kitty fuzzel mako swaylock swaybg
+    ttf-dejavu adwaita-icon-theme
+    python python-gobject gtk4 gtk4-layer-shell
+    thunar gvfs nano
+    grim slurp wl-clipboard brightnessctl playerctl
+    pipewire-pulse wireplumber
+    networkmanager bluez blueman
+    git gcc pkgconf wayland libxkbcommon
+)
+# The Arch rustup package supplies the same commands without a conflicting Rust package.
+if ! pacman -Q rustup >/dev/null 2>&1; then
+    packages+=(rust)
+fi
+
+if (( build_opacity )); then
+    packages+=(curl xz wayland-protocols wlroots0.20 libevdev libinput pixman)
+fi
+
+sudo pacman -Syu --needed -- "${packages[@]}"
+if pacman -Q rustup >/dev/null 2>&1 && ! rustc --version >/dev/null 2>&1; then
+    rustup default stable
+fi
+
+if (( build_opacity )); then
+    "$root/bin/build-river-opacity"
+else
+    "$root/bin/build-rrwm-hover"
+fi
+"$root/bin/touchpad-scroll" --build-only
+
+# Leave the existing network manager in charge on installations that have one.
+network_in_use=
+for service in systemd-networkd.service dhcpcd.service iwd.service connman.service; do
+    if systemctl is-active --quiet "$service" || systemctl is-enabled --quiet "$service"; then
+        printf 'Keeping the existing network service %s.\n' "$service"
+        network_in_use=1
+        break
+    fi
+done
+if [[ -z "$network_in_use" ]]; then
+    # Start at boot so installation can finish over the current network connection.
+    sudo systemctl enable NetworkManager.service
+fi
+sudo systemctl enable --now bluetooth.service
+systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.service
+
+mkdir -p -- "${launcher%/*}" "${rrwm_config%/*}" "$root/wallpapers"
+link_file "$rrwm_config" "$root/config/river/rrwm.toml"
+link_file "$launcher" "$root/bin/profile"
+
+printf '\nSplinterDots is installed. Start it from a TTY with:\n  %q desktop\n' "$launcher"
+printf '%s\n' 'If NetworkManager was just enabled, it starts on the next boot.'

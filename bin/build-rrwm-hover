@@ -34,7 +34,15 @@ fi
 checkout="$work/patched"
 mkdir -- "$checkout"
 git -C "$upstream" archive "$revision" | tar -x -C "$checkout"
-python3 - "$checkout" "$root/src/rrwm-drag-resize.rs" <<'PYTHON'
+opacity_protocol="${RRWM_RIVER_OPACITY_PROTOCOL:-$destination/river-opacity-protocol.xml}"
+with_opacity=0
+if [[ -f "$opacity_protocol" ]]; then
+    rrwm_protocol="$checkout/protocols/river-window-management-v1.xml"
+    cp -- "$opacity_protocol" "$rrwm_protocol"
+    python3 "$root/src/river-opacity-protocol.py" "$rrwm_protocol"
+    with_opacity=1
+fi
+python3 - "$checkout" "$root/src/rrwm-drag-resize.rs" "$with_opacity" <<'PYTHON'
 from pathlib import Path
 import re
 import sys
@@ -178,7 +186,7 @@ if let Some(resize) = &mut state.tiled_resize {
 """, "    ")
 add_after(r"^([ \t]*)\w+::OpRelease\s*=>\s*\{[ \t]*$", "pointer-release handler", """\
 state.tiled_resize = None;
-let arrangement = state.snap_arrangement.take();
+let mut arrangement = state.snap_arrangement.take();
 let pointer_start = state.snap_pointer_start.take();
 let delta = state.snap_drag_delta.take();
 if let Some(id) = state.snap_drag_window.take() {
@@ -193,7 +201,13 @@ if let Some(id) = state.snap_drag_window.take() {
                         .unwrap_or((geometry.x + geometry.w / 2, geometry.y + geometry.h / 2))
                 });
             let drop = point.and_then(|point| {
-                state.windows.iter().find_map(|window| {
+                let original = arrangement.as_ref().and_then(|(origin, saved)| {
+                    if *origin != key {
+                        return None;
+                    }
+                    saved.drop_target(point, &id)
+                });
+                original.or_else(|| state.windows.iter().find_map(|window| {
                     if window.is_floating || window.is_minimized || window.is_fullscreen
                         || window.output.as_ref() != Some(&key.0) || window.tags != key.1 {
                         return None;
@@ -205,16 +219,26 @@ if let Some(id) = state.snap_drag_window.take() {
                     } else {
                         None
                     }
-                })
+                }))
             });
             let target = drop.as_ref().map(|(id, _)| id);
             state.focused_window = Some(id.clone());
             state.perform_action(crate::wm::actions::Action::ToggleFloat);
             if let Some(tree) = state.layout_roots.get_mut(&key) {
-                let area = state.outputs.get(&key.0).map(|output| output.usable_area);
-                let split = match (&drop, area) {
-                    (Some((target, Some(edge))), Some(area)) =>
-                        crate::wm::layout::split_on_drop(tree, area, &id, target, *edge),
+                let output = state.outputs.get(&key.0);
+                let area = output.map(|output| output.usable_area);
+                let rearranged = match (pointer_start, point, output, arrangement.as_ref()) {
+                    (Some(_), Some(point), Some(output), Some((origin, saved))) if *origin == key =>
+                        saved.drop_on_output(tree, output.usable_area, output.full_area, &id, point),
+                    _ => false,
+                };
+                let split = rearranged || match (&drop, area) {
+                    (Some((target, Some(edge))), Some(area)) => {
+                        let oriented = arrangement.as_mut().is_some_and(|(origin, saved)| {
+                            *origin == key && saved.orient_pair(tree, area, &id, target, *edge)
+                        });
+                        oriented || crate::wm::layout::split_on_drop(tree, area, &id, target, *edge)
+                    }
                     _ => false,
                 };
                 if !split {
@@ -272,6 +296,40 @@ def fullscreen_per_output(match):
 edit(r"pub fn clear_other_fullscreen\([\s\S]*?w\.output == \*out_name\n([ \t]+)&& \(w\.tags & tags\) != 0",
      "fullscreen output policy", fullscreen_per_output)
 
+if sys.argv[3] == "1":
+    edit(r"let bind_version = version\.min\(5\);",
+         "optional opacity protocol negotiation",
+         lambda m: """let bind_version = if version == 7
+                        && std::env::var_os("SPLINTERDOTS_RIVER_OPACITY").is_some() {
+                        7
+                    } else {
+                        version.min(5)
+                    };""")
+    add_after(r"^([ \t]*)pub pointer_op_edges: u32,[ \t]*$", "drag opacity state",
+              "pub drag_opacity_window: Option<wayland_backend::client::ObjectId>,")
+    add_after(r"^([ \t]*)pointer_op_edges: 0,[ \t]*$", "drag opacity initializer",
+              "drag_opacity_window: None,")
+
+drag_opacity = """\
+if proxy.version() == 7 {
+    let dragged = if state.pointer_op_mode == PointerOpMode::Move && !state.pending_op_end {
+        state.pointer_op_target.clone()
+    } else {
+        None
+    };
+    if dragged != state.drag_opacity_window {
+        for window in &state.windows {
+            if Some(&window.id) == dragged.as_ref() {
+                window.window.splinter_drag_opacity(1);
+            } else if Some(&window.id) == state.drag_opacity_window.as_ref() {
+                window.window.splinter_drag_opacity(0);
+            }
+        }
+        state.drag_opacity_window = dragged;
+    }
+}
+"""
+
 def render_layers(match):
     lines = """\
 for tier in 0..3 {
@@ -294,6 +352,8 @@ for tier in 0..3 {
     }
 }
 """
+    if sys.argv[3] == "1":
+        lines += drag_opacity
     return "\n".join(match[1] + line for line in lines.splitlines()) + "\n" + match[0]
 
 edit(r"^([ \t]*)proxy\.render_finish\(\);[ \t]*$", "render completion", render_layers)
@@ -358,13 +418,57 @@ for action, parameter in (("FocusTag", "mask"), ("MoveToTag", "target_mask")):
     add_after(rf"^([ \t]*)Action::{action}\({parameter}\) => \{{[ \t]*$", f"{action} guard",
               f"if !{parameter}.is_power_of_two() || {parameter} & !WORKSPACE_MASK != 0 {{ return; }}", "    ")
 
-add_after(r"^([ \t]*)pub enum Action \{[ \t]*$", "workspace cycle action", "CycleWorkspace(i32),", "    ")
+add_after(r"^([ \t]*)pub enum Action \{[ \t]*$", "workspace cycle action", "CycleWorkspace(i32),\nCycleWindow,", "    ")
 add_after(r"^([ \t]*)match name\.to_lowercase\(\)\.as_str\(\) \{[ \t]*$", "workspace cycle parsers", """\
+"next_window" => Action::CycleWindow,
 "next_workspace" => Action::CycleWorkspace(1),
 "previous_workspace" => Action::CycleWorkspace(-1),
 """, "    ")
 add_after(r"^([ \t]*)pub fn perform_action\(&mut self, action: Action\) \{[ \t]*\n[ \t]*match action \{[ \t]*$",
           "workspace cycle dispatch", """\
+    Action::CycleWindow => {
+        let Some(output_id) = self.focused_output.clone() else { return; };
+        let Some(output) = self.outputs.get(&output_id) else { return; };
+        let tags = output.tags;
+        let mut layout = Vec::new();
+        if let Some(root) = self.layout_roots.get(&(output_id.clone(), tags)) {
+            crate::wm::layout::calculate_layout(root, output.usable_area, &mut layout);
+        }
+        let tiled: std::collections::HashMap<_, _> = layout.into_iter()
+            .map(|(window, geometry)| (window.id(), geometry))
+            .collect();
+        let mut fullscreen = None;
+        let mut candidates = Vec::new();
+        for window in &self.windows {
+            if window.output.as_ref() != Some(&output_id) || window.tags & tags == 0
+                || window.is_minimized {
+                continue;
+            }
+            if window.is_fullscreen {
+                fullscreen = Some(&window.id);
+            }
+            let geometry = if window.is_floating {
+                window.float_geo
+            } else {
+                tiled.get(&window.id).copied().unwrap_or(window.float_geo)
+            };
+            candidates.push((window.id.clone(), geometry));
+        }
+        let current = fullscreen.or(self.focused_window.as_ref());
+        let Some(next) = crate::wm::layout::next_window_in_screen_order(&mut candidates, current)
+        else { return; };
+        if current == Some(&next) {
+            return;
+        }
+        let transfer_fullscreen = fullscreen.is_some();
+        self.focused_window = Some(next.clone());
+        self.tag_focus_history.insert((output_id, tags), next);
+        if transfer_fullscreen {
+            self.perform_action(Action::ToggleFullscreen);
+        } else if let Some(wm) = &self.river_wm {
+            wm.manage_dirty();
+        }
+    }
     Action::CycleWorkspace(delta) => {
         self.cycle_tag(delta, if delta > 0 { Direction::Right } else { Direction::Left });
     }

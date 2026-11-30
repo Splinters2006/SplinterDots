@@ -9,7 +9,7 @@ gaps = "6"
 smart_borders = "false"
 
 [window.active]
-border = { width = "2", color = "#80d4c4", resize_color = "#eab47c" }
+border = { width = "4", color = "#42f5ce", resize_color = "#eab47c" }
 
 [pointer.super]
 BTN_LEFT = { action = "move_interactive" }
@@ -17,6 +17,9 @@ BTN_RIGHT = { action = "resize_interactive" }
 
 ["keybindings"]
 "XF86AudioPrev" = { "action" = "spawn", "args" = ["playerctl", "previous"] }
+
+["keybindings"."alt"]
+"Tab" = { "action" = "next_window" }
 
 ["keybindings"."super"]
 "Tab" = { "action" = "next_workspace" }

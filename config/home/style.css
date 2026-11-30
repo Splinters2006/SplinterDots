@@ -1,0 +1,18 @@
+@define-color home_background @window_bg_color;
+@define-color home_foreground @window_fg_color;
+@define-color home_accent @accent_bg_color;
+@define-color home_accent_text @accent_fg_color;
+@define-color home_drop_indicator #80d4c4;
+
+.dotfiles-home .widget-row {
+    border-top: 2px solid transparent;
+    border-bottom: 2px solid transparent;
+}
+
+.dotfiles-home .widget-row.drop-before {
+    border-top-color: @home_drop_indicator;
+}
+
+.dotfiles-home .widget-row.drop-after {
+    border-bottom-color: @home_drop_indicator;
+}

@@ -1,18 +1,26 @@
+@define-color bar_background #151a21;
+@define-color bar_foreground #e7edf3;
+@define-color bar_border #333f4b;
+@define-color bar_surface #202932;
+@define-color bar_accent #80d4c4;
+@define-color bar_accent_text @bar_background;
+@define-color bar_muted #a0afbd;
+
 window.river-bar {
-    background: #151a21;
-    color: #e7edf3;
+    background: @bar_background;
+    color: @bar_foreground;
     font-family: monospace;
     font-size: 12px;
 }
 
 .river-bar centerbox {
     padding: 3px 10px;
-    border-bottom: 1px solid #333f4b;
+    border-bottom: 1px solid @bar_border;
 }
 
 .river-bar.bottom centerbox {
     border-bottom: none;
-    border-top: 1px solid #333f4b;
+    border-top: 1px solid @bar_border;
 }
 
 .river-bar .bubble {
@@ -21,37 +29,61 @@ window.river-bar {
     padding: 0 9px;
     border: none;
     border-radius: 12px;
-    background: #202932;
-    color: #e7edf3;
+    background: @bar_surface;
+    color: @bar_foreground;
     box-shadow: none;
 }
 
 .river-bar button.bubble:hover {
-    background: #333f4b;
+    background: @bar_border;
 }
 
 .river-bar .apps, .river-bar .clock {
-    color: #80d4c4;
+    color: @bar_accent;
     font-weight: bold;
 }
 
 .river-bar .active-app {
-    color: #a0afbd;
+    color: @bar_muted;
+}
+
+.river-bar .workspaces {
+    padding: 2px 3px;
+    border: 1px solid @bar_border;
+    border-radius: 12px;
+    background: @bar_surface;
 }
 
 .river-bar button.workspace {
-    min-width: 24px;
-    padding: 0 4px;
-    color: #a0afbd;
+    min-width: 19px;
+    min-height: 18px;
+    padding: 0 2px;
+    border: none;
+    border-radius: 9px;
+    background: transparent;
+    color: @bar_muted;
+    box-shadow: none;
+    font-size: 11px;
+}
+
+.river-bar button.workspace:hover {
+    background: @bar_border;
+    color: @bar_foreground;
 }
 
 .river-bar button.workspace-occupied {
-    color: #e7edf3;
+    color: @bar_foreground;
+    font-weight: bold;
 }
 
 .river-bar button.workspace-current,
 .river-bar button.workspace-current:hover {
-    background: #80d4c4;
-    color: #151a21;
+    background: @bar_accent;
+    color: @bar_accent_text;
     font-weight: bold;
+}
+
+.river-bar button.workspace:focus-visible {
+    outline: 1px solid @bar_foreground;
+    outline-offset: -2px;
 }
