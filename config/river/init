@@ -6,10 +6,19 @@ if [[ -r "$XDG_CONFIG_HOME/river/local.sh" ]]; then
     source "$XDG_CONFIG_HOME/river/local.sh"
 fi
 
-if [[ -n "${RIVER_WALLPAPER:-}" ]]; then
-    swaybg -i "$RIVER_WALLPAPER" -m fill &
+background_color='#151a21'
+wallpaper=
+if [[ -r "$XDG_CONFIG_HOME/river/background" ]]; then
+    {
+        IFS= read -r background_color || true
+        IFS= read -r wallpaper || true
+    } < "$XDG_CONFIG_HOME/river/background"
+fi
+wallpaper=${RIVER_WALLPAPER:-$wallpaper}
+if [[ -n "$wallpaper" && -r "$wallpaper" ]]; then
+    swaybg -i "$wallpaper" -m fill &
 else
-    swaybg -c '#151a21' &
+    swaybg -c "${background_color:-#151a21}" &
 fi
 mako &
 kitty &

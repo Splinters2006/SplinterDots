@@ -39,10 +39,17 @@ enable the corresponding hardware shortcuts. Starship is optional.
 
 ## Customize
 
+Press **Super+W** or run `./bin/profile customize`. The GTK interface edits
+the desktop background, keyboard layout, window gaps, animations, Kitty,
+Fuzzel, and rrwm keybindings. It needs `python-gobject` and `gtk4` for the
+interface. Each tab saves its own settings and shows when the change takes
+effect. **Super+Shift+W** opens the rrwm TOML directly in your terminal editor.
+
+
 | Area | Where to edit |
 | --- | --- |
 | Keybindings, gaps, borders, window rules, and outputs | `config/river/rrwm.toml` |
-| Startup programs and background | `config/river/init` |
+| Startup programs and background | `config/river/init` and `config/river/background` |
 | Prompt | `config/starship.toml` |
 | Shell aliases and defaults | `config/zsh/.zshrc` |
 | Terminal, launcher, notifications, and lock screen | `config/kitty/kitty.conf`, `config/fuzzel/fuzzel.ini`, `config/mako/config`, and `config/swaylock/config` |
@@ -63,7 +70,7 @@ local files.
 | Super+R / Super+E / Super+B | Fuzzel / Thunar / Zen |
 | Super+S / Super+D | Spotify / Vesktop |
 | Super+C | Toggle Bluetooth call mode using the installed SplinterDots helper |
-| Super+W | Open the River keybindings and settings in your editor |
+| Super+W / Super+Shift+W | Open customization / edit rrwm TOML |
 | Super+Q / Super+F / Super+Space | Close / fullscreen / float |
 | Super+Arrow / Super+Shift+Arrow | Focus / move a window in that direction |
 | Super+1–9 / Super+Shift+1–9 | Switch workspace / move window to workspace |
@@ -74,8 +81,6 @@ local files.
 | Super+left drag / Super+right drag | Move / resize with the mouse |
 | Laptop keys | Speaker and mic mute, volume, display and keyboard backlight, and media controls |
 
-The SplinterDots launcher is represented by Fuzzel. The settings shortcut
-opens the River config instead of the Hyprland settings center. The tools
-shortcut jumps to workspace 10. rrwm has no documented equivalent for
+The tools shortcut jumps to workspace 10. rrwm has no documented equivalent for
 Hyprland's pin action on Super+Shift+T, or for its per-binding lock and
 repeat flags on the laptop keys.

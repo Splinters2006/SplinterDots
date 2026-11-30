@@ -20,7 +20,7 @@ b = { action = "spawn", args = ["zen-browser"] }
 s = { action = "spawn", args = ["spotify"] }
 d = { action = "spawn", args = ["vesktop"] }
 c = { action = "spawn", args = ["splinter-call-mode", "toggle"] }
-w = { action = "spawn", args = ["kitty", "sh", "-c", 'exec "${EDITOR:-nano}" "$ARCH_DOTFILES_CONFIG/river/rrwm.toml"'] }
+w = { action = "spawn", args = ["customize"] }
 e = { action = "spawn", args = ["thunar"] }
 l = { action = "spawn", args = ["swaylock"] }
 q = { action = "close_focused" }
@@ -49,6 +49,7 @@ k = { action = "focus", args = ["up"] }
 l = { action = "focus", args = ["right"] }
 
 [keybindings."super+shift"]
+w = { action = "spawn", args = ["kitty", "sh", "-c", 'exec "${EDITOR:-nano}" "$ARCH_DOTFILES_CONFIG/river/rrwm.toml"'] }
 Left = { action = "move", args = ["left"] }
 Right = { action = "move", args = ["right"] }
 Up = { action = "move", args = ["up"] }

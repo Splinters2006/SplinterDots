@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Edit the settings used by the River profile in this checkout."""
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import tomllib
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk
+
+CONFIG = Path(__file__).resolve().parents[1] / "config"
+
+
+def color(value):
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        raise ValueError("Use a six-digit color such as #80d4c4.")
+    return value
+
+
+def section_bounds(text, section):
+    if section is None:
+        return 0, len(text)
+    headers = list(re.finditer(r"(?m)^[ \t]*\[([^\[\]\n]+)\][^\n]*\n", text))
+    for i, header in enumerate(headers):
+        if header[1] == section:
+            end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
+            return header.end(), end
+    raise ValueError(f"Missing [{section}] section.")
+
+
+def set_option(text, key, value, separator, section=None):
+    """Replace one assignment, leaving other settings and their order intact."""
+    start, end = section_bounds(text, section)
+    escaped = re.escape(key)
+    pattern = rf"(?m)^([ \t]*{escaped}{separator}).*$"
+    body, count = re.subn(pattern, lambda match: match[1] + value, text[start:end], count=1)
+    if not count:
+        raise ValueError(f"Missing setting {key}.")
+    return text[:start] + body + text[end:]
+
+
+def atomic_write(path, content):
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(content)
+            stream.flush()
+            if path.exists():
+                temporary.chmod(path.stat().st_mode & 0o777)
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+class Page:
+    def __init__(self, title, file, load, encode, message, text_editor=False):
+        self.path = CONFIG / file
+        self.load = load
+        self.encode = encode
+        self.message = message
+        self.fields = {}
+        self.widget = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        self.widget.set_margin_top(24)
+        self.widget.set_margin_bottom(24)
+        self.widget.set_margin_start(28)
+        self.widget.set_margin_end(28)
+
+        heading = Gtk.Label(label=title, xalign=0)
+        heading.add_css_class("title-1")
+        self.widget.append(heading)
+        self.form = Gtk.Grid(column_spacing=20, row_spacing=12)
+        if text_editor:
+            self.buffer = Gtk.TextBuffer()
+            editor = Gtk.TextView(buffer=self.buffer, monospace=True)
+            editor.set_left_margin(10)
+            editor.set_top_margin(8)
+            scroll = Gtk.ScrolledWindow(vexpand=True, hexpand=True, child=editor)
+            scroll.set_has_frame(True)
+            self.widget.append(scroll)
+        else:
+            self.widget.append(self.form)
+        self.widget.append(Gtk.Label(vexpand=not text_editor))
+
+        actions = Gtk.Box(spacing=8)
+        self.status = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+        actions.append(self.status)
+        reload_button = Gtk.Button(label="Reload")
+        reload_button.connect("clicked", lambda _: self.refresh())
+        actions.append(reload_button)
+        save_button = Gtk.Button(label="Save")
+        save_button.add_css_class("suggested-action")
+        save_button.connect("clicked", lambda _: self.save())
+        actions.append(save_button)
+        self.widget.append(actions)
+
+    def field(self, name, caption, bounds=None, switch=False):
+        label = Gtk.Label(label=caption, xalign=0)
+        if switch:
+            control = Gtk.Switch(halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
+        elif bounds:
+            control = Gtk.SpinButton.new_with_range(*bounds)
+            control.set_halign(Gtk.Align.START)
+            control.set_numeric(True)
+        else:
+            control = Gtk.Entry(hexpand=True)
+        row = len(self.fields)
+        self.form.attach(label, 0, row, 1, 1)
+        self.form.attach(control, 1, row, 1, 1)
+        self.fields[name] = control
+        return control
+
+    def refresh(self):
+        self.original = None
+        try:
+            current = self.path.read_text() if self.path.exists() else ""
+            if hasattr(self, "buffer"):
+                self.buffer.set_text(current)
+            else:
+                for key, value in self.load(current).items():
+                    widget = self.fields[key]
+                    if isinstance(widget, Gtk.Switch):
+                        widget.set_active(value)
+                    elif isinstance(widget, Gtk.SpinButton):
+                        widget.set_value(float(value))
+                    else:
+                        widget.set_text(str(value))
+            self.original = current
+            self.status.set_text("")
+        except (OSError, ValueError, KeyError) as error:
+            self.status.set_text(str(error))
+
+    def save(self):
+        try:
+            current = self.path.read_text() if self.path.exists() else ""
+            if self.original != current:
+                raise ValueError("Settings changed on disk. Reload before saving.")
+            if hasattr(self, "buffer"):
+                values = self.buffer.get_text(*self.buffer.get_bounds(), False)
+            else:
+                values = {}
+                for key, widget in self.fields.items():
+                    if isinstance(widget, Gtk.Switch):
+                        values[key] = widget.get_active()
+                    elif isinstance(widget, Gtk.SpinButton):
+                        widget.update()
+                        values[key] = f"{widget.get_value():.{widget.get_digits()}f}"
+                    else:
+                        values[key] = f"{widget.get_value():.{widget.get_digits()}f}".strip()
+            result = self.encode(current, values)
+            if result != current:
+                atomic_write(self.path, result)
+            self.refresh()
+            self.status.set_text(self.message)
+        except (OSError, ValueError, KeyError) as error:
+            self.status.set_text(str(error))
+
+
+def desktop_load(source):
+    data = tomllib.loads(source)
+    return {
+        "layout": data["input"]["keyboard"]["layout"],
+        "gaps": data["window"]["gaps"],
+        "smart_borders": data["window"]["smart_borders"] == "true",
+        "enable": data["animations"]["enable"] == "true",
+    }
+
+
+def desktop_save(source, values):
+    if not re.fullmatch(r"[a-zA-Z0-9_,+-]+", values["layout"]):
+        raise ValueError("Enter an XKB layout such as us, be, or us,de.")
+    for section, key in (("input.keyboard", "layout"), ("window", "gaps"),
+                         ("window", "smart_borders"), ("animations", "enable")):
+        value = values[key]
+        if isinstance(value, bool):
+            value = str(value).lower()
+        source = set_option(source, key, json.dumps(value), r"\s*=\s*", section)
+    tomllib.loads(source)
+    return source
+
+
+def text_settings(keys, separator, section=None):
+    def load(source):
+        pattern = rf"(?m)^({'|'.join(keys)}){separator}(.+)$"
+        start, end = section_bounds(source, section)
+        return dict(re.findall(pattern, source[start:end]))
+
+    def save(source, values):
+        for key, value in values.items():
+            if not value:
+                raise ValueError("Fill in every field before saving.")
+            if key in ("background", "foreground", "cursor"):
+                color(value)
+            source = set_option(source, key, value, separator, section)
+        return source
+
+    return load, save
+
+
+def background_load(source):
+    lines = source.split("\n")
+    return {"color": lines[0] or "#151a21", "image": lines[1] if len(lines) > 1 else ""}
+
+
+def background_save(source, values):
+    image = values["image"]
+    if image and not Path(image).expanduser().is_file():
+        raise ValueError("Choose an existing image file or clear the image path.")
+    return color(values["color"]) + "\n" + (str(Path(image).expanduser().absolute()) if image else "") + "\n"
+
+
+def bindings_save(source, edited):
+    data = tomllib.loads(edited)
+    if not isinstance(data.get("keybindings"), dict) or not data["keybindings"]:
+        raise ValueError("Keep a keybindings table with at least one binding.")
+    return edited
+
+
+def build_window(app):
+    window = Gtk.ApplicationWindow(application=app, title="River Settings")
+    window.set_default_size(770, 550)
+    stack = Gtk.Stack(hexpand=True, vexpand=True)
+    sidebar = Gtk.StackSidebar(stack=stack)
+    sidebar.set_size_request(155, -1)
+    shell = Gtk.Box()
+    shell.append(sidebar)
+    shell.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+    shell.append(stack)
+    window.set_child(shell)
+
+    desktop = Page("Window behavior", "river/rrwm.toml", desktop_load, desktop_save,
+                   "Saved. Reload rrwm with Super+Shift+R. Keyboard layout takes effect next session.")
+    desktop.field("layout", "Keyboard layout")
+    desktop.field("gaps", "Window gaps (px)", (0, 40, 1))
+    desktop.field("smart_borders", "Smart borders", switch=True)
+    desktop.field("enable", "Animations", switch=True)
+
+    background = Page("Desktop background", "river/background", background_load,
+                      background_save, "Saved. The background changes next session.")
+    background.field("color", "Solid color")
+    image = background.field("image", "Wallpaper path")
+    browse = Gtk.Button(label="Choose image…", halign=Gtk.Align.START)
+
+    def choose(_):
+        dialog = Gtk.FileDialog(title="Choose a wallpaper")
+        file_filter = Gtk.FileFilter()
+        file_filter.add_mime_type("image/*")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(file_filter)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(file_filter)
+
+        def selected(dialog, result):
+            try:
+                file = dialog.open_finish(result)
+            except GLib.Error:
+                return
+            if file.get_path():
+                image.set_text(file.get_path())
+
+        dialog.open(window, None, selected)
+
+    browse.connect("clicked", choose)
+    background.form.attach(browse, 1, 2, 1, 1)
+
+    load, save = text_settings(("font_family", "font_size", "window_padding_width",
+                                "background", "foreground", "cursor"), r"[ \t]+")
+    terminal = Page("Kitty terminal", "kitty/kitty.conf", load, save,
+                    "Saved. Open a new Kitty window to see the changes.")
+    terminal.field("font_family", "Font family")
+    terminal.field("font_size", "Font size", (6, 48, 0.5)).set_digits(1)
+    terminal.field("window_padding_width", "Padding (px)", (0, 40, 1))
+    terminal.field("background", "Background color")
+    terminal.field("foreground", "Text color")
+    terminal.field("cursor", "Cursor color")
+
+    load, save = text_settings(("font", "width", "lines"), r"\s*=\s*", "main")
+    launcher = Page("Fuzzel launcher", "fuzzel/fuzzel.ini", load, save,
+                    "Saved. Open Fuzzel with Super+R to see the changes.")
+    launcher.field("font", "Font")
+    launcher.field("width", "Width (characters)", (10, 100, 1))
+    launcher.field("lines", "Visible results", (3, 30, 1))
+
+    shortcuts = Page("Keybindings and rules", "river/rrwm.toml", None, bindings_save,
+                     "Saved. Reload rrwm with Super+Shift+R.", text_editor=True)
+
+    for name, page in (("Desktop", desktop), ("Background", background),
+                       ("Terminal", terminal), ("Launcher", launcher), ("Keybindings", shortcuts)):
+        stack.add_titled(page.widget, name.lower(), name)
+        page.refresh()
+    window.present()
+
+
+if __name__ == "__main__":
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
+        raise SystemExit("River Settings needs a graphical session. Open it from your River terminal.")
+    app = Gtk.Application(application_id="local.archdotfiles.Customize",
+                          flags=Gio.ApplicationFlags.NON_UNIQUE)
+    app.connect("activate", build_window)
+    raise SystemExit(app.run())

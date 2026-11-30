@@ -1,3 +1,5 @@
 /config/zsh/local.zsh
 /config/kitty/local.conf
 /config/river/local.sh
+/config/river/background
+/bin/__pycache__/
