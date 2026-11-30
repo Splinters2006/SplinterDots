@@ -1,13 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 destination="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin"
 checkout=$(mktemp -d)
 trap 'rm -rf -- "$checkout"' EXIT
 
-git clone --depth 1 --branch v0.1.3 https://github.com/cap153/rrwm.git "$checkout"
-git -C "$checkout" apply "$root/patches/rrwm-hover-focus.patch"
+git -c advice.detachedHead=false clone --depth 1 --branch v0.1.3 https://github.com/cap153/rrwm.git "$checkout"
+python3 - "$checkout" <<'PYTHON'
+from pathlib import Path
+import re
+import sys
+
+source = Path(sys.argv[1]) / "src"
+handler = re.compile(r"(?m)^([ \t]*)(\w+::)WindowInteraction\s*\{\s*window\s*\}(?=\s*=>)")
+matches = []
+for path in source.rglob("*.rs"):
+    text = path.read_text()
+    matches.extend((path, text, match) for match in handler.finditer(text))
+if len(matches) != 1:
+    raise SystemExit(f"Expected one rrwm window-interaction handler, found {len(matches)}.")
+
+path, text, match = matches[0]
+indent, event = match.groups()
+hover_handler = (
+    f"{indent}{event}PointerEnter {{ window }}"
+    f" | {event}WindowInteraction {{ window }}"
+)
+path.write_text(text[:match.start()] + hover_handler + text[match.end():])
+print(f"Enabled hover focus in {path.relative_to(source.parent)}")
+PYTHON
 cargo build --release --locked --manifest-path "$checkout/Cargo.toml"
 "$checkout/target/release/rrwm" --help >/dev/null
 
