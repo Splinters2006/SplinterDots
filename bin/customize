@@ -12,9 +12,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk
 
-from bar_config import DEFAULTS, WIDGETS, ZONES, parse_settings
+from bar_config import DEFAULTS, WIDGETS, ZONES, custom_widgets, parse_settings
 
 CONFIG = Path(__file__).resolve().parents[1] / "config"
 
@@ -258,7 +258,7 @@ def text_settings(keys, separator, section=None):
         for key, value in values.items():
             if not value:
                 raise ValueError("Fill in every field before saving.")
-            if key in ("background", "foreground", "cursor"):
+            if key in ("background", "foreground", "cursor-color"):
                 color(value)
             source = set_option(source, key, value, separator, section)
         return source
@@ -285,101 +285,227 @@ def bindings_save(source, edited):
     return edited
 
 
+WIDGET_ICONS = {
+    "emblem-favorite-symbolic": "Star",
+    "system-run-symbolic": "Command",
+    "utilities-terminal-symbolic": "Terminal",
+    "folder-symbolic": "Folder",
+    "web-browser-symbolic": "Browser",
+    "applications-system-symbolic": "System",
+    "audio-x-generic-symbolic": "Music",
+    "camera-photo-symbolic": "Camera",
+    "x-office-calendar-symbolic": "Calendar",
+}
+
+
+def place_widget(layout, widget, zone, index):
+    for origin, items in layout.items():
+        if widget in items:
+            previous = items.index(widget)
+            items.pop(previous)
+            if origin == zone and previous < index:
+                index -= 1
+            break
+    layout[zone].insert(index, widget)
+
+
 class WidgetLayout(Gtk.Box):
     __gtype_name__ = "ArchDotfilesWidgetLayout"
 
     def __init__(self):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=10, hexpand=True)
-        self.available = []
         self.widgets = {zone: [] for zone in ZONES}
-        self.choice = Gtk.DropDown()
-        self.destination = Gtk.DropDown.new_from_strings(list(ZONES.values()))
-        self.add_button = Gtk.Button(label="Add widget")
-        self.add_button.connect("clicked", self.add_widget)
-        toolbar = Gtk.Box(spacing=8)
-        toolbar.append(self.choice)
-        toolbar.append(self.destination)
-        toolbar.append(self.add_button)
-        self.append(toolbar)
+        self.custom = {}
+        add = Gtk.Button(label="Add widget", halign=Gtk.Align.START)
+        add.connect("clicked", lambda _button: self.open_catalog())
+        self.append(add)
         self.groups = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.append(self.groups)
         self.render()
 
-    def set_layout(self, widgets):
-        self.widgets = {zone: list(widgets[zone]) for zone in ZONES}
+    def names(self):
+        return WIDGETS | {key: widget["label"] for key, widget in self.custom.items()}
+
+    def set_layout(self, value):
+        self.widgets = {zone: list(value[zone]) for zone in ZONES}
+        self.custom = {key: dict(widget) for key, widget in value["custom"].items()}
         self.render()
 
-    def add_widget(self, _button):
-        selected = self.choice.get_selected()
-        if selected < len(self.available):
-            self.widgets[list(ZONES)[self.destination.get_selected()]].append(self.available[selected])
+    def get_layout(self):
+        return self.widgets | {"custom": self.custom}
+
+    def open_catalog(self):
+        dialog = Gtk.Window(title="Add widget", transient_for=self.get_root(), modal=True,
+                            default_width=470, default_height=480)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                        margin_top=14, margin_bottom=14, margin_start=14, margin_end=14)
+        search = Gtk.SearchEntry(placeholder_text="Search widgets…")
+        outer.append(search)
+        options = Gtk.Box(spacing=10)
+        options.append(Gtk.Label(label="Add to"))
+        destination = Gtk.DropDown.new_from_strings(list(ZONES.values()))
+        destination.set_selected(2)
+        options.append(destination)
+        custom_button = Gtk.Button(label="Custom widget…", halign=Gtk.Align.END, hexpand=True)
+        options.append(custom_button)
+        outer.append(options)
+        results = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        results.add_css_class("boxed-list")
+        outer.append(Gtk.ScrolledWindow(vexpand=True, child=results))
+        dialog.set_child(outer)
+
+        def add_widget(widget):
+            zone = list(ZONES)[destination.get_selected()]
+            place_widget(self.widgets, widget, zone, len(self.widgets[zone]))
             self.render()
+            dialog.close()
 
-    def remove_widget(self, zone, widget):
-        self.widgets[zone].remove(widget)
-        self.render()
+        used = {widget for items in self.widgets.values() for widget in items}
+        for key, name in self.names().items():
+            record = Gtk.ListBoxRow()
+            row = Gtk.Box(spacing=10, margin_top=6, margin_bottom=6, margin_start=10, margin_end=10)
+            label = Gtk.Label(label=name, hexpand=True, xalign=0)
+            row.append(label)
+            button = Gtk.Button(label="On bar" if key in used else "Add", sensitive=key not in used)
+            button.connect("clicked", lambda _button, widget=key: add_widget(widget))
+            row.append(button)
+            record.set_child(row)
+            results.append(record)
 
-    def move_widget(self, source, widget, destination, offset=0):
-        items = self.widgets[source]
-        index = items.index(widget)
-        items.remove(widget)
-        if source == destination:
-            items.insert(index + offset, widget)
-        else:
-            self.widgets[destination].append(widget)
-        self.render()
+        def match(row):
+            query = search.get_text().strip().casefold()
+            return query in row.get_child().get_first_child().get_text().casefold()
+
+        results.set_filter_func(match)
+        search.connect("search-changed", lambda _: results.invalidate_filter())
+        custom_button.connect("clicked", lambda _: self.edit_custom(dialog, on_save=add_widget))
+        dialog.present()
+        search.grab_focus()
+
+    def edit_custom(self, parent, key=None, on_save=None):
+        window = Gtk.Window(title="Custom widget", transient_for=parent, modal=True, default_width=420)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                        margin_top=16, margin_bottom=16, margin_start=16, margin_end=16)
+        current = self.custom.get(key, {})
+        label = Gtk.Entry(text=current.get("label", ""), placeholder_text="Example: My notes")
+        command = Gtk.Entry(text=current.get("command", ""), placeholder_text="Example: mousepad")
+        icons = WIDGET_ICONS.copy()
+        selected_icon = current.get("icon", next(iter(icons)))
+        icons.setdefault(selected_icon, selected_icon)
+        icon = Gtk.DropDown.new_from_strings(list(icons.values()))
+        icon.set_selected(list(icons).index(selected_icon))
+        for caption, widget in (("Name shown on the bar", label), ("Icon", icon),
+                                ("Command to run on click (optional)", command)):
+            caption_widget = Gtk.Label(label=caption, xalign=0)
+            caption_widget.set_mnemonic_widget(widget)
+            outer.append(caption_widget)
+            outer.append(widget)
+        error = Gtk.Label(wrap=True, xalign=0)
+        outer.append(error)
+        save = Gtk.Button(label="Save widget", halign=Gtk.Align.END)
+        save.add_css_class("suggested-action")
+        outer.append(save)
+
+        def save_widget(_button):
+            name = label.get_text().strip()
+            identifier = key
+            if identifier is None:
+                stem = "custom_" + (re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "widget")
+                identifier = stem
+                suffix = 2
+                while identifier in self.custom:
+                    identifier = f"{stem}_{suffix}"
+                    suffix += 1
+            widget = {"label": name, "icon": list(icons)[icon.get_selected()], "command": command.get_text().strip()}
+            try:
+                custom_widgets({"custom": {identifier: widget}})
+            except ValueError as exc:
+                error.set_text(str(exc))
+                return
+            self.custom[identifier] = widget
+            self.render()
+            window.close()
+            if on_save:
+                on_save(identifier)
+
+        save.connect("clicked", save_widget)
+        window.set_child(outer)
+        window.present()
+
+    def drop_target(self, row, zone, index, split=False):
+        target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+
+        def hover(_target, _x, y):
+            row.remove_css_class("drop-before")
+            row.remove_css_class("drop-after")
+            row.add_css_class("drop-after" if split and y >= row.get_height() / 2 else "drop-before")
+            return Gdk.DragAction.MOVE
+
+        def leave(_target):
+            row.remove_css_class("drop-before")
+            row.remove_css_class("drop-after")
+
+        def drop(_target, value, _x, y):
+            leave(_target)
+            if not any(value in items for items in self.widgets.values()):
+                return False
+            place_widget(self.widgets, value, zone, index + int(split and y >= row.get_height() / 2))
+            GLib.idle_add(self.render)
+            return True
+
+        target.connect("enter", hover)
+        target.connect("motion", hover)
+        target.connect("leave", leave)
+        target.connect("drop", drop)
+        row.add_controller(target)
 
     def render(self):
-        used = {widget for items in self.widgets.values() for widget in items}
-        self.available = [widget for widget in WIDGETS if widget not in used]
-        self.choice.set_model(Gtk.StringList.new([WIDGETS[widget] for widget in self.available]))
-        self.add_button.set_sensitive(bool(self.available))
-        if self.available:
-            self.choice.set_selected(0)
         while child := self.groups.get_first_child():
             self.groups.remove(child)
 
+        names = self.names()
         for zone, title in ZONES.items():
             heading = Gtk.Label(label=title, xalign=0)
             heading.add_css_class("heading")
             self.groups.append(heading)
             items = self.widgets[zone]
             if not items:
-                empty = Gtk.Label(label="No widgets here", xalign=0)
+                empty = Gtk.Label(label=f"Drop widgets in {title.lower()}", xalign=0, height_request=28)
                 empty.add_css_class("dim-label")
+                empty.add_css_class("widget-row")
+                self.drop_target(empty, zone, 0)
                 self.groups.append(empty)
             for index, widget in enumerate(items):
-                row = Gtk.Box(spacing=6)
-                row.append(Gtk.Label(label=WIDGETS[widget], xalign=0, hexpand=True))
-                for icon, label, offset, enabled in (
-                    ("go-up-symbolic", "Move earlier", -1, index > 0),
-                    ("go-down-symbolic", "Move later", 1, index < len(items) - 1),
-                ):
-                    action = Gtk.Button(icon_name=icon, tooltip_text=label, sensitive=enabled)
-                    action.connect("clicked", lambda _button, z=zone, w=widget, step=offset:
-                                   self.move_widget(z, w, z, step))
-                    row.append(action)
-
-                other_zones = [name for name in ZONES if name != zone]
-                move = Gtk.DropDown.new_from_strings(["Move to…"] + [ZONES[name] for name in other_zones])
-
-                def move_selected(control, _param, z=zone, w=widget, targets=other_zones):
-                    index = control.get_selected()
-                    if 0 < index <= len(targets):
-                        self.move_widget(z, w, targets[index - 1])
-
-                move.connect("notify::selected", move_selected)
-                row.append(move)
+                row = Gtk.Box(spacing=8, height_request=34)
+                row.add_css_class("widget-row")
+                handle = Gtk.Image.new_from_icon_name("list-drag-handle-symbolic")
+                handle.set_cursor_from_name("grab")
+                handle.set_tooltip_text(f"Drag {names[widget]}")
+                row.append(handle)
+                row.append(Gtk.Label(label=names[widget], xalign=0, hexpand=True))
+                drag = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
+                drag.connect("prepare", lambda _source, _x, _y, key=widget:
+                             Gdk.ContentProvider.new_for_value(GObject.Value(GObject.TYPE_STRING, key)))
+                handle.add_controller(drag)
+                self.drop_target(row, zone, index, split=True)
+                if widget in self.custom:
+                    edit = Gtk.Button(icon_name="document-edit-symbolic", tooltip_text="Edit custom widget")
+                    edit.connect("clicked", lambda _button, key=widget: self.edit_custom(self.get_root(), key))
+                    row.append(edit)
                 remove = Gtk.Button(icon_name="list-remove-symbolic", tooltip_text="Remove widget")
                 remove.connect("clicked", lambda _button, z=zone, w=widget: self.remove_widget(z, w))
                 row.append(remove)
                 self.groups.append(row)
 
+    def remove_widget(self, zone, widget):
+        self.widgets[zone].remove(widget)
+        self.render()
+
 
 def bar_load(source):
     settings = parse_settings(source)
     return {key: settings[key] for key in DEFAULTS} | {
-        "widgets": {zone: settings[zone] for zone in ZONES}
+        "widgets": {zone: settings[zone] for zone in ZONES} | {"custom": settings["custom"]}
     }
 
 
@@ -402,7 +528,7 @@ def replace_bar_array(source, key, encoded):
 def bar_save(source, values):
     fields = {key: int(value) if key in ("height", "spacing", "icon_size") else value
               for key, value in values.items() if key != "widgets"}
-    fields.update(values["widgets"])
+    fields.update({zone: values["widgets"][zone] for zone in ZONES})
     existing = tomllib.loads(source)
     for key, value in fields.items():
         encoded = str(value).lower() if isinstance(value, bool) else json.dumps(value, ensure_ascii=False)
@@ -413,6 +539,19 @@ def bar_save(source, values):
         else:
             end = section_bounds(source, "")[1]
             source = source[:end].rstrip() + f"\n{key} = {encoded}\n\n" + source[end:]
+    custom = values["widgets"].get("custom", {})
+    if custom != custom_widgets(existing):
+        # Remove managed custom tables before writing their updated definitions.
+        headers = list(re.finditer(r"(?m)^\[[^\n]+\][^\n]*\n", source))
+        for index in reversed(range(len(headers))):
+            header = headers[index]
+            if re.match(r"\[custom(?:\.|\])", header[0]):
+                end = headers[index + 1].start() if index + 1 < len(headers) else len(source)
+                source = source[:header.start()] + source[end:]
+        for key, widget in custom.items():
+            source = source.rstrip() + f"\n\n[custom.{key}]\n"
+            for option, value in widget.items():
+                source += f"{option} = {json.dumps(value, ensure_ascii=False)}\n"
     parse_settings(source)
     return source
 
@@ -455,13 +594,13 @@ def advanced_save(file, edited):
 def build_advanced():
     outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     files = {
-        "Window rules and keybindings": "river/rrwm.toml",
+        "Window rules and keybinds": "river/rrwm.toml",
         "Startup commands": "river/init",
         "Local startup overrides": "river/local.sh",
         "Bar settings": "bar/settings.toml",
         "Bar stylesheet": "bar/style.css",
-        "Terminal": "kitty/kitty.conf",
-        "Terminal overrides": "kitty/local.conf",
+        "Terminal": "ghostty/config.ghostty",
+        "Terminal overrides": "ghostty/local.conf",
         "Launcher": "fuzzel/fuzzel.ini",
         "Notifications": "mako/config",
         "Lock screen": "swaylock/config",
@@ -527,7 +666,7 @@ def build_home(stack, pages):
 
 def build_background(window):
     page = Page("Desktop background", "river/background", background_load, background_save,
-                "Saved. Your wallpaper changes the next time you sign in.",
+                "Saved. Your wallpaper will update automatically.",
                 description="Choose a picture from your computer or use a solid color.")
 
     preview = Gtk.Picture(content_fit=Gtk.ContentFit.COVER)
@@ -630,9 +769,150 @@ def build_background(window):
     return page
 
 
+EDITABLE_KEYBINDS = {
+    "Open apps": "fuzzel",
+    "Open files": "thunar",
+    "Open the browser": "zen-browser",
+    "Lock the screen": "swaylock",
+    "Open Dotfiles Home": "customize",
+}
+
+
+def action_key(source, command):
+    keys = tomllib.loads(source)["keybindings"]["super"]
+    return next((key for key, binding in keys.items()
+                 if isinstance(binding, dict) and binding.get("action") == "spawn"
+                 and binding.get("args") == [command]), None)
+
+
+def update_keybind(source, command, key):
+    key = key.strip().lower()
+    aliases = {"space": "space", "enter": "Return", "return": "Return", "tab": "Tab",
+               "escape": "Escape", "left": "Left", "right": "Right", "up": "Up", "down": "Down"}
+    if key in aliases:
+        key = aliases[key]
+    elif re.fullmatch(r"f(?:[1-9]|1[0-2])", key):
+        key = key.upper()
+    elif not re.fullmatch(r"[a-z0-9]", key):
+        raise ValueError("Enter one key, like R, F8, or Enter. Super is already included.")
+    current = action_key(source, command)
+    if current is None:
+        raise ValueError("This action is no longer configured under Super in rrwm.")
+    keys = tomllib.loads(source)["keybindings"]["super"]
+    if key.casefold() == current.casefold():
+        return source, current
+    if any(existing.casefold() == key.casefold() for existing in keys):
+        raise ValueError(f"Super + {key.upper()} is already assigned. Choose another key.")
+    start, end = section_bounds(source, "keybindings.super")
+    changed, count = re.subn(rf"(?m)^([ \t]*){re.escape(current)}(?=[ \t]*=)",
+                             lambda match: match[1] + key, source[start:end], count=1)
+    if count != 1:
+        raise ValueError("This binding uses a format that can be edited in Advanced.")
+    result = source[:start] + changed + source[end:]
+    bindings_save(source, result)
+    return result, key
+
+
+def build_keybinds(window, stack):
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                    margin_top=24, margin_bottom=24, margin_start=28, margin_end=28)
+    title = Gtk.Label(label="Keybinds", xalign=0)
+    title.add_css_class("title-1")
+    outer.append(title)
+    hint = Gtk.Label(label="Hold Super (the Windows key) along with the key shown here.", xalign=0, wrap=True)
+    hint.add_css_class("dim-label")
+    outer.append(hint)
+    rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+    rows.add_css_class("boxed-list")
+    outer.append(Gtk.ScrolledWindow(vexpand=True, child=rows))
+    path = CONFIG / "river/rrwm.toml"
+    status = Gtk.Label(xalign=0, wrap=True)
+    outer.append(status)
+
+    def edit_keybind(action, command, key_label):
+        editor = Gtk.Window(title=action, modal=True, transient_for=window, default_width=370)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                       margin_top=16, margin_bottom=16, margin_start=16, margin_end=16)
+        body.append(Gtk.Label(label="Use Super plus this key", xalign=0))
+        entry = Gtk.Entry(placeholder_text="Example: R or F8")
+        body.append(entry)
+        error = Gtk.Label(xalign=0, wrap=True)
+        body.append(error)
+        save = Gtk.Button(label="Save keybind", halign=Gtk.Align.END)
+        save.add_css_class("suggested-action")
+        body.append(save)
+
+        def apply(_widget):
+            try:
+                source = path.read_text()
+                updated, key = update_keybind(source, command, entry.get_text())
+                if updated != source:
+                    atomic_write(path, updated)
+            except (OSError, ValueError, KeyError) as exc:
+                error.set_text(str(exc))
+                return
+            key_label.set_text(f"Super + {key.upper()}")
+            status.set_text("Saved. Press Super+Shift+R to apply the new keybind.")
+            editor.close()
+
+        save.connect("clicked", apply)
+        entry.connect("activate", apply)
+        editor.set_child(body)
+        editor.present()
+        entry.grab_focus()
+
+    editable = {}
+    for action, command in EDITABLE_KEYBINDS.items():
+        row = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
+        row.append(Gtk.Label(label=action, xalign=0, hexpand=True))
+        current = Gtk.Label()
+        row.append(current)
+        edit = Gtk.Button(label="Edit")
+        edit.connect("clicked", lambda _button, a=action, c=command, k=current: edit_keybind(a, c, k))
+        row.append(edit)
+        rows.append(row)
+        editable[command] = (current, edit)
+
+    def refresh(*_):
+        try:
+            source = path.read_text()
+            for command, (label, button) in editable.items():
+                key = action_key(source, command)
+                label.set_text(f"Super + {key.upper()}" if key else "Unassigned")
+                button.set_sensitive(key is not None)
+        except (OSError, ValueError, KeyError) as error:
+            status.set_text(str(error))
+
+    stack.connect("notify::visible-child-name", refresh)
+    refresh()
+
+    for action, binding in (
+        ("Open a terminal", "Super + T"), ("Close a window", "Super + Q"),
+        ("Switch workspace", "Super + 1–9"), ("Move a window", "Super + left-drag"),
+        ("Resize a window", "Super + right-drag"), ("Take a screenshot", "Super + Shift + S"),
+    ):
+        row = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
+        row.append(Gtk.Label(label=action, xalign=0, hexpand=True))
+        row.append(Gtk.Label(label=binding, xalign=1))
+        rows.append(row)
+    advanced = Gtk.Button(label="Open advanced keybind editor", halign=Gtk.Align.START)
+    advanced.connect("clicked", lambda _: stack.set_visible_child_name("advanced"))
+    outer.append(advanced)
+    return outer
+
+
 def build_window(app):
     window = Gtk.ApplicationWindow(application=app, title="Dotfiles Home")
     window.set_default_size(880, 650)
+    placement_css = Gtk.CssProvider()
+    placement_css.load_from_string("""
+        .widget-row { border-top: 2px solid transparent; border-bottom: 2px solid transparent; }
+        .widget-row.drop-before { border-top-color: #80d4c4; }
+        .widget-row.drop-after { border-bottom-color: #80d4c4; }
+    """)
+    Gtk.StyleContext.add_provider_for_display(
+        Gdk.Display.get_default(), placement_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
     stack = Gtk.Stack(hexpand=True, vexpand=True)
     sidebar = Gtk.StackSidebar(stack=stack)
     sidebar.set_size_request(155, -1)
@@ -655,16 +935,17 @@ def build_window(app):
 
     background = build_background(window)
 
-    load, save = text_settings(("font_family", "font_size", "window_padding_width",
-                                "background", "foreground", "cursor"), r"[ \t]+")
-    terminal = Page("Kitty terminal", "kitty/kitty.conf", load, save,
-                    "Saved. Open a new Kitty window to see the changes.")
-    terminal.field("font_family", "Font family")
-    terminal.field("font_size", "Font size", (6, 48, 0.5)).set_digits(1)
-    terminal.field("window_padding_width", "Padding (px)", (0, 40, 1))
+    load, save = text_settings(("font-family", "font-size", "window-padding-x", "window-padding-y",
+                                "background", "foreground", "cursor-color"), r"[ \t]*=[ \t]*")
+    terminal = Page("Ghostty terminal", "ghostty/config.ghostty", load, save,
+                    "Saved. Open a new Ghostty window to see the changes.")
+    terminal.field("font-family", "Font family")
+    terminal.field("font-size", "Font size", (6, 48, 0.5)).set_digits(1)
+    terminal.field("window-padding-x", "Horizontal padding", (0, 40, 1))
+    terminal.field("window-padding-y", "Vertical padding", (0, 40, 1))
     terminal.field("background", "Background color", picker=True)
     terminal.field("foreground", "Text color", picker=True)
-    terminal.field("cursor", "Cursor color", picker=True)
+    terminal.field("cursor-color", "Cursor color", picker=True)
 
     load, save = text_settings(("font", "width", "lines"), r"\s*=\s*", "main")
     launcher = Page("Fuzzel launcher", "fuzzel/fuzzel.ini", load, save,
@@ -674,8 +955,8 @@ def build_window(app):
     launcher.field("lines", "Visible results", (3, 30, 1))
 
     bar = Page("Status bar", "bar/settings.toml", bar_load, bar_save,
-               "Saved. Bar changes take effect next sign-in.",
-               description="Add widgets to the left, center, or right. Use the arrows to change their order, or Move to… to change sides.")
+               "Saved. Your bar will refresh automatically.",
+               description="Choose Add widget, then drag the handles to reorder items or move them between groups.")
     bar.field("enabled", "Show the bar", switch=True)
     bar.field("position", "Screen edge", options={"top": "Top", "bottom": "Bottom"})
     bar.field("height", "Height (px)", (30, 96, 1))
@@ -701,28 +982,7 @@ def build_window(app):
                    description="With natural scrolling, the page follows the motion of your fingers.")
     touchpad.field("enabled", "Natural scrolling", switch=True)
 
-    shortcuts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
-                        margin_top=24, margin_bottom=24, margin_start=28, margin_end=28)
-    heading = Gtk.Label(label="Keyboard shortcuts", xalign=0)
-    heading.add_css_class("title-1")
-    shortcuts.append(heading)
-    shortcut_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-    for action, shortcut in (
-        ("Open apps", "Super + R"), ("Open this app", "Super + W"),
-        ("Open a terminal", "Super + T"), ("Close a window", "Super + Q"),
-        ("Switch workspace", "Super + 1–9"), ("Move a window", "Super + left-drag"),
-        ("Resize a window", "Super + right-drag"), ("Take a screenshot", "Super + Shift + S"),
-        ("Lock the screen", "Super + L"),
-    ):
-        row = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
-        row.append(Gtk.Label(label=action, xalign=0, hexpand=True))
-        row.append(Gtk.Label(label=shortcut, xalign=1))
-        shortcut_list.append(row)
-    shortcut_list.add_css_class("boxed-list")
-    shortcuts.append(Gtk.ScrolledWindow(vexpand=True, child=shortcut_list))
-    edit = Gtk.Button(label="Edit shortcut configuration", halign=Gtk.Align.START)
-    edit.connect("clicked", lambda _: stack.set_visible_child_name("advanced"))
-    shortcuts.append(edit)
+    keybinds = build_keybinds(window, stack)
 
     notifications = Page("Notifications", "mako/config", notifications_load, notifications_save,
                          "Saved. Notification changes take effect next sign-in.",
@@ -736,7 +996,7 @@ def build_window(app):
         ("Status bar", bar.widget, "Choose the bar’s position and what appears on it", "view-more-horizontal-symbolic"),
         ("Windows", desktop.widget, "Change spacing, animations, and keyboard layout", "view-dual-symbolic"),
         ("Touchpad", touchpad.widget, "Change the direction of two-finger scrolling", "input-touchpad-symbolic"),
-        ("Shortcuts", shortcuts, "Find the keys for common actions", "preferences-desktop-keyboard-shortcuts-symbolic"),
+        ("Keybinds", keybinds, "Find and edit the keys for common actions", "preferences-desktop-keyboard-shortcuts-symbolic"),
         ("Terminal", terminal.widget, "Pick colors and adjust the font size", "utilities-terminal-symbolic"),
         ("Launcher", launcher.widget, "Change how the app picker looks", "view-app-grid-symbolic"),
         ("Notifications", notifications.widget, "Choose how long messages stay on screen", "preferences-system-notifications-symbolic"),

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import socket
 import subprocess
 from threading import Thread
@@ -222,7 +223,7 @@ def main():
             "apps": ("Apps", "view-app-grid-symbolic", "Open Fuzzel", ["fuzzel"]),
             "settings": ("Settings", "emblem-system-symbolic", "Open Dotfiles Home", [str(ROOT / "bin/customize")]),
             "bluetooth": (None, "bluetooth-symbolic", "Open Overskride", ["overskride"]),
-            "terminal": (None, "utilities-terminal-symbolic", "Open terminal", ["kitty"]),
+            "terminal": (None, "utilities-terminal-symbolic", "Open terminal", ["ghostty"]),
             "files": (None, "system-file-manager-symbolic", "Open home folder", ["thunar", str(Path.home())]),
             "browser": (None, "web-browser-symbolic", "Open Zen Browser", ["zen-browser"]),
             "screenshot": (None, "camera-photo-symbolic", "Copy a region to the clipboard", [str(ROOT / "bin/arch-dotfiles-screenshot")]),
@@ -264,6 +265,12 @@ def main():
             return widget
 
         def make_widget(name):
+            if name in settings["custom"]:
+                custom = settings["custom"][name]
+                command = shlex.split(custom["command"])
+                row, _, _ = item(custom["label"], custom["icon"], bubble=not command)
+                return button(row, custom["label"], command) if command else row
+
             if name in commands:
                 label, icon, title, command = commands[name]
                 if not shutil.which(command[0]):

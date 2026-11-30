@@ -1,4 +1,6 @@
 """Shared configuration for the River panel and Dotfiles Home."""
+import re
+import shlex
 import tomllib
 
 ZONES = {"left": "Left", "center": "Center", "right": "Right"}
@@ -39,6 +41,28 @@ DEFAULTS = {
 }
 
 
+def custom_widgets(data):
+    definitions = data.get("custom", {})
+    if not isinstance(definitions, dict):
+        raise ValueError("Custom widgets must be defined in a table.")
+    widgets = {}
+    for key, widget in definitions.items():
+        if not re.fullmatch(r"custom_[a-z0-9_]+", key) or not isinstance(widget, dict):
+            raise ValueError(f"Invalid custom widget ID: {key}.")
+        label = widget.get("label", "")
+        icon = widget.get("icon", "")
+        command = widget.get("command", "")
+        if not isinstance(label, str) or not 1 <= len(label.strip()) <= 32:
+            raise ValueError("A custom widget needs a name of 1–32 characters.")
+        if not isinstance(icon, str) or not re.fullmatch(r"[a-zA-Z0-9-]+", icon):
+            raise ValueError(f"Choose a valid icon for {label}.")
+        if not isinstance(command, str):
+            raise ValueError(f"The command for {label} must be text.")
+        shlex.split(command)
+        widgets[key] = {"label": label, "icon": icon, "command": command}
+    return widgets
+
+
 def parse_settings(source):
     data = tomllib.loads(source)
     settings = DEFAULTS | {key: data[key] for key in DEFAULTS if key in data}
@@ -53,6 +77,8 @@ def parse_settings(source):
     if not isinstance(settings["clock_format"], str):
         raise ValueError("Keep a clock format for the bar.")
 
+    settings["custom"] = custom_widgets(data)
+    names = WIDGETS | {key: widget["label"] for key, widget in settings["custom"].items()}
     placed = set()
     uses_layout = any(zone in data for zone in ZONES)
     for zone in ZONES:
@@ -62,10 +88,10 @@ def parse_settings(source):
         if not isinstance(widgets, list):
             raise ValueError(f"Bar {zone} must be a list of widgets.")
         for widget in widgets:
-            if not isinstance(widget, str) or widget not in WIDGETS:
+            if not isinstance(widget, str) or widget not in names:
                 raise ValueError(f"Unknown bar widget: {widget!r}.")
             if widget in placed:
-                raise ValueError(f"{WIDGETS[widget]} is already placed on the bar.")
+                raise ValueError(f"{names[widget]} is already placed on the bar.")
             placed.add(widget)
         settings[zone] = widgets
     return settings

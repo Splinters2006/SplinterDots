@@ -1,7 +1,7 @@
 # Arch dotfiles
 
 A standalone Arch desktop profile with River, rrwm tiling, Zsh,
-Kitty, Fuzzel, Mako, and Swaylock. River uses a solid background and disables
+Ghostty, Fuzzel, Mako, and Swaylock. River uses a solid background and disables
 rrwm animations by default. The profile includes a compact GTK panel.
 
 ## Try it
@@ -10,7 +10,7 @@ Run these from the checkout.
 
 ```sh
 ./bin/profile shell      # open a Zsh session
-./bin/profile terminal   # open a Kitty window using the new Zsh config
+./bin/profile terminal   # open a Ghostty window using the new Zsh config
 ```
 
 The River profile uses Arch's [River package](https://archlinux.org/packages/extra/x86_64/river/)
@@ -18,13 +18,13 @@ and [rrwm](https://github.com/cap153/rrwm) for split-based tiling. The rrwm
 binary is available through the AUR.
 
 ```sh
-sudo pacman -Syu --needed river swaylock swaybg fuzzel mako kitty zsh
+sudo pacman -Syu --needed river swaylock swaybg fuzzel mako ghostty zsh
 yay -S --needed rrwm-bin
 ```
 
 Log in on a TTY after leaving your graphical session and run
 `./bin/profile desktop` (or `./bin/profile river`). Use
-**Super+Shift+Escape** to exit. A Kitty window opens at startup.
+**Super+Shift+Escape** to exit. A Ghostty window opens at startup.
 
 The launcher uses its own XDG config directory under
 `~/.local/state/arch-dotfiles/desktop-config` by default. Applications launched
@@ -50,11 +50,13 @@ sudo pacman -Syu --needed gtk4-layer-shell python-gobject
 
 Run the second command from a River terminal to start the panel in the current
 session. In **Dotfiles Home → Status bar**, add widgets to the left, center, or
-right, reorder them with the arrows, and move or remove them as needed.
+right, then drag each widget by its handle to reorder it or move it across groups.
+The searchable catalog also includes **Custom widget**, where you can set a
+label, icon, and optional command to run on click.
 The catalog includes system monitors, microphone and speaker controls, and
 shortcuts for apps, files, screenshot, and lock. The same page controls
-height, spacing, icon size, the clock, and the screen edge. It applies on the
-next River login.
+height, spacing, icon size, the clock, and the screen edge. Saving refreshes the
+bar and applies wallpaper changes during the session.
 
 For direct edits, the ordered `left`, `center`, and `right` lists live in
 `config/bar/settings.toml`. Colors live in `config/bar/style.css`. Set
@@ -64,7 +66,7 @@ For direct edits, the ordered `left`, `center`, and `right` lists live in
 
 Click **Settings** in the bar or press **Super+W** to open Dotfiles Home.
 Choose a card for wallpaper, the status bar, windows, touchpad, terminal,
-launcher, or notifications. **Shortcuts** lists common actions and
+launcher, or notifications. **Keybinds** lets you edit common app keys, and
 **Advanced** opens the profile’s configuration files for direct editing.
 The wallpaper picker runs inside Dotfiles Home. The app needs `python-gobject` and `gtk4`.
 
@@ -75,18 +77,18 @@ opens the rrwm TOML directly in your terminal editor.
 
 | Area | Where to edit |
 | --- | --- |
-| Keybindings, gaps, borders, window rules, and outputs | `config/river/rrwm.toml` |
+| Keybinds, gaps, borders, window rules, and outputs | `config/river/rrwm.toml` |
 | Startup programs and background | `config/river/init` and `config/river/background` |
 | Prompt | `config/starship.toml` |
 | Shell aliases and defaults | `config/zsh/.zshrc` |
-| Terminal, launcher, notifications, and lock screen | `config/kitty/kitty.conf`, `config/fuzzel/fuzzel.ini`, `config/mako/config`, and `config/swaylock/config` |
+| Terminal, launcher, notifications, and lock screen | `config/ghostty/config.ghostty`, `config/fuzzel/fuzzel.ini`, `config/mako/config`, and `config/swaylock/config` |
 
 Create `config/river/local.sh` for local environment settings or startup
-commands. Set `RIVER_WALLPAPER="$HOME/Pictures/wallpaper.jpg"` there to use an
-image. Create `config/zsh/local.zsh` for personal aliases and exports. Set
+commands. Set `RIVER_WALLPAPER="$HOME/Pictures/wallpaper.jpg"` there to choose a
+fallback image before saving a wallpaper in Dotfiles Home. Create `config/zsh/local.zsh` for personal aliases and exports. Set
 `ARCH_DOTFILES_STARSHIP=0` there to use the built-in prompt or
 `ARCH_DOTFILES_ZOXIDE=1` to enable installed zoxide. Create
-`config/kitty/local.conf` to override Kitty defaults. Git ignores all three
+`config/ghostty/local.conf` to override Ghostty defaults. Git ignores all three
 local files.
 
 ## Mouse and touchpad
@@ -109,7 +111,7 @@ scanner. It selects devices with two-finger or edge scrolling.
 
 | Shortcut | Action |
 | --- | --- |
-| Super+T / Super+N / Super+Enter | Open Kitty |
+| Super+T / Super+N / Super+Enter | Open Ghostty |
 | Super+R / Super+E / Super+B | Fuzzel / Thunar / Zen |
 | Super+S / Super+D | Spotify / Vesktop |
 | Super+C | Toggle Bluetooth call mode using the installed SplinterDots helper |

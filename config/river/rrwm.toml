@@ -12,10 +12,10 @@ smart_borders = "false"
 border = { width = "2", color = "#80d4c4", resize_color = "#eab47c" }
 
 [keybindings.super]
-Return = { action = "spawn", args = ["kitty"] }
+Return = { action = "spawn", args = ["ghostty"] }
 r = { action = "spawn", args = ["fuzzel"] }
-t = { action = "spawn", args = ["kitty"] }
-n = { action = "spawn", args = ["kitty"] }
+t = { action = "spawn", args = ["ghostty"] }
+n = { action = "spawn", args = ["ghostty"] }
 b = { action = "spawn", args = ["zen-browser"] }
 s = { action = "spawn", args = ["spotify"] }
 d = { action = "spawn", args = ["vesktop"] }
@@ -49,7 +49,7 @@ k = { action = "focus", args = ["up"] }
 l = { action = "focus", args = ["right"] }
 
 [keybindings."super+shift"]
-w = { action = "spawn", args = ["kitty", "sh", "-c", 'exec "${EDITOR:-nano}" "$ARCH_DOTFILES_CONFIG/river/rrwm.toml"'] }
+w = { action = "spawn", args = ["ghostty", "-e", "sh", "-c", 'exec "${EDITOR:-nano}" "$ARCH_DOTFILES_CONFIG/river/rrwm.toml"'] }
 Left = { action = "move", args = ["left"] }
 Right = { action = "move", args = ["right"] }
 Up = { action = "move", args = ["up"] }
