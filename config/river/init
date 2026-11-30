@@ -21,6 +21,7 @@ else
     swaybg -c "${background_color:-#151a21}" &
 fi
 mako &
+river-bar &
 kitty &
 rrwm_command="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin/rrwm-hover"
 if [[ ! -x "$rrwm_command" ]]; then

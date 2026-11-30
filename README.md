@@ -2,7 +2,7 @@
 
 A standalone Arch desktop profile with River, rrwm tiling, Zsh,
 Kitty, Fuzzel, Mako, and Swaylock. River uses a solid background and disables
-rrwm animations by default. The session starts without a status bar.
+rrwm animations by default. The profile includes a compact GTK panel.
 
 ## Try it
 
@@ -36,6 +36,22 @@ under `~/.local/state/arch-dotfiles/zsh` by default.
 Thunar enables the file manager shortcut. Grim, Slurp, and wl-clipboard
 enable the screenshot shortcut. WirePlumber, brightnessctl, and playerctl
 enable the corresponding hardware shortcuts. Starship is optional.
+
+## Bar
+
+The panel shows the active app, a clock, volume with click-to-mute, and battery
+charge when available. **Apps** opens Fuzzel and **Settings** opens River
+Settings. The panel starts with River once its dependencies are installed.
+
+```sh
+sudo pacman -Syu --needed gtk4-layer-shell python-gobject
+~/arch-dotfiles/bin/profile bar
+```
+
+Run the second command from a River terminal to start the panel in the current
+session. Set position, height, clock format, or visible status items in
+`config/bar/settings.toml` and colors in `config/bar/style.css`. Set
+`enabled = false` to disable the panel on the next launch.
 
 ## Customize
 

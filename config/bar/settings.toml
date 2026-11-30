@@ -1,0 +1,7 @@
+enabled = true
+position = "top"
+height = 34
+clock_format = "%a %d %b  %H:%M"
+show_active_app = true
+show_volume = true
+show_battery = true

@@ -1,0 +1,40 @@
+window.river-bar {
+    background: #151a21;
+    color: #e7edf3;
+    font-family: monospace;
+    font-size: 12px;
+}
+
+.river-bar centerbox {
+    padding: 3px 10px;
+    border-bottom: 1px solid #333f4b;
+}
+
+.river-bar.bottom centerbox {
+    border-bottom: none;
+    border-top: 1px solid #333f4b;
+}
+
+.river-bar button {
+    min-height: 24px;
+    min-width: 0;
+    padding: 0 9px;
+    border: none;
+    border-radius: 6px;
+    background: #202932;
+    color: #e7edf3;
+    box-shadow: none;
+}
+
+.river-bar button:hover {
+    background: #333f4b;
+}
+
+.river-bar .apps, .river-bar .clock {
+    color: #80d4c4;
+    font-weight: bold;
+}
+
+.river-bar .active-app {
+    color: #a0afbd;
+}

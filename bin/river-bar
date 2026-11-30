@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""A small GTK layer-shell panel for the River profile."""
+from ctypes import CDLL
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+from threading import Thread
+from time import sleep
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "config/bar"
+AUDIO_SINK = "@DEFAULT_AUDIO_SINK@"
+
+
+def read_settings():
+    with (CONFIG / "settings.toml").open("rb") as stream:
+        settings = tomllib.load(stream)
+    if settings.get("position") not in ("top", "bottom"):
+        raise ValueError("Bar position must be top or bottom.")
+    height = settings.get("height")
+    if type(height) is not int or not 30 <= height <= 96:
+        raise ValueError("Bar height must be between 30 and 96.")
+    return settings
+
+
+def active_app(line):
+    packet = json.loads(line)
+    tooltip = packet.get("tooltip", "") if isinstance(packet, dict) else ""
+    if not isinstance(tooltip, str):
+        return ""
+    return tooltip.removeprefix("Focus: ").strip()
+
+
+def follow_rrwm(display, update):
+    name = Path(display).name
+    path = Path("/tmp") / f"rrwm-{name}.sock"
+    while True:
+        try:
+            with socket.socket(socket.AF_UNIX) as connection:
+                connection.connect(str(path))
+                with connection.makefile("rb") as stream:
+                    for line in stream:
+                        try:
+                            update(active_app(line))
+                        except (ValueError, UnicodeError):
+                            continue
+        except OSError:
+            pass
+        update("")
+        sleep(2)
+
+
+def battery_status(directory=Path("/sys/class/power_supply")):
+    levels = []
+    charging = False
+    for supply in sorted(directory.glob("*")):
+        try:
+            if (supply / "type").read_text().strip() != "Battery":
+                continue
+            present = supply / "present"
+            if present.exists() and present.read_text().strip() == "0":
+                continue
+            capacity = int((supply / "capacity").read_text())
+            if not 0 <= capacity <= 100:
+                continue
+            status = (supply / "status").read_text().strip()
+            charging |= status == "Charging"
+            levels.append(capacity)
+        except (OSError, ValueError):
+            continue
+    if not levels:
+        return ""
+    return f"Bat {round(sum(levels) / len(levels))}%" + (" +" if charging else "")
+
+
+def volume_status():
+    try:
+        output = subprocess.check_output(
+            ["wpctl", "get-volume", AUDIO_SINK], text=True, timeout=2, stderr=subprocess.DEVNULL
+        )
+        if "[MUTED]" in output:
+            return "Muted"
+        return f"Vol {round(float(output.split()[1]) * 100)}%"
+    except (OSError, ValueError, IndexError, OverflowError, subprocess.SubprocessError):
+        return ""
+
+
+def main():
+    settings = read_settings()
+    if not settings.get("enabled", True):
+        return
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        raise SystemExit("Start the bar from your River session.")
+    try:
+        # Layer Shell must load before GTK and its Wayland client.
+        CDLL("libgtk4-layer-shell.so")
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Gdk", "4.0")
+        gi.require_version("Gtk4LayerShell", "1.0")
+        from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell, Pango
+    except (ImportError, OSError, ValueError) as error:
+        raise SystemExit(f"River bar needs gtk4-layer-shell and python-gobject. {error}") from error
+
+    def activate(app):
+        if app.get_active_window():
+            app.get_active_window().present()
+            return
+        if not Gtk4LayerShell.is_supported():
+            raise SystemExit("River bar needs a Wayland display with Layer Shell support.")
+
+        provider = Gtk.CssProvider()
+        provider.load_from_path(str(CONFIG / "style.css"))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+        edge = Gtk4LayerShell.Edge.TOP if settings["position"] == "top" else Gtk4LayerShell.Edge.BOTTOM
+        height = settings["height"]
+        window = Gtk.ApplicationWindow(application=app)
+        window.add_css_class("river-bar")
+        window.add_css_class(settings["position"])
+        window.set_default_size(1, height)
+        Gtk4LayerShell.init_for_window(window)
+        Gtk4LayerShell.set_namespace(window, "arch-dotfiles-bar")
+        Gtk4LayerShell.set_layer(window, Gtk4LayerShell.Layer.TOP)
+        for anchor in (edge, Gtk4LayerShell.Edge.LEFT, Gtk4LayerShell.Edge.RIGHT):
+            Gtk4LayerShell.set_anchor(window, anchor, True)
+        Gtk4LayerShell.auto_exclusive_zone_enable(window)
+
+        def spawn(command):
+            try:
+                subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=False)
+            except OSError as error:
+                print(error, flush=True)
+
+        def button(label, title, command):
+            widget = Gtk.Button(label=label, tooltip_text=title)
+            widget.connect("clicked", lambda _: spawn(command))
+            return widget
+
+        left = Gtk.Box(spacing=12)
+        launcher = button("Apps", "Open Fuzzel", ["fuzzel"])
+        launcher.add_css_class("apps")
+        left.append(launcher)
+        if settings.get("show_active_app", True):
+            active = Gtk.Label(xalign=0, max_width_chars=24, ellipsize=Pango.EllipsizeMode.END)
+            active.add_css_class("active-app")
+            left.append(active)
+            Thread(target=follow_rrwm, args=(os.environ["WAYLAND_DISPLAY"],
+                   lambda name: GLib.idle_add(active.set_text, name)), daemon=True).start()
+
+        clock = Gtk.Label()
+        clock.add_css_class("clock")
+
+        def set_clock():
+            clock.set_text(datetime.now().strftime(settings["clock_format"]))
+            return True
+
+        set_clock()
+        GLib.timeout_add_seconds(1, set_clock)
+
+        right = Gtk.Box(spacing=10)
+        volume = None
+        if settings.get("show_volume", True) and shutil.which("wpctl"):
+            volume = button("", "Toggle audio mute", ["wpctl", "set-mute", AUDIO_SINK, "toggle"])
+            volume.set_visible(False)
+            right.append(volume)
+
+            def poll_volume():
+                while True:
+                    label = volume_status()
+
+                    def update(value):
+                        volume.set_label(value)
+                        volume.set_visible(bool(value))
+
+                    GLib.idle_add(update, label)
+                    sleep(3)
+
+            Thread(target=poll_volume, daemon=True).start()
+
+        if settings.get("show_battery", True):
+            battery = Gtk.Label()
+            right.append(battery)
+
+            def set_battery():
+                label = battery_status()
+                battery.set_text(label)
+                battery.set_visible(bool(label))
+                return True
+
+            set_battery()
+            GLib.timeout_add_seconds(30, set_battery)
+
+        right.append(button("Settings", "Customize River", [str(ROOT / "bin/customize")]))
+        layout = Gtk.CenterBox(start_widget=left, center_widget=clock, end_widget=right)
+        layout.set_size_request(-1, height)
+        window.set_child(layout)
+        window.present()
+
+    app = Gtk.Application(application_id="local.archdotfiles.Bar")
+    app.connect("activate", activate)
+    return app.run()
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error)) from error

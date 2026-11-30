@@ -17,6 +17,9 @@ case "${1:-}" in
     customize)
         exec "$root/bin/customize"
         ;;
+    bar)
+        exec "$root/bin/river-bar"
+        ;;
     desktop|river)
         if [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
             printf '%s\n' 'Start the desktop profile from a TTY after logging out of your graphical session.' >&2
@@ -56,7 +59,7 @@ case "${1:-}" in
         exec river -c 'exec "$ARCH_DOTFILES_CONFIG/river/init"'
         ;;
     *)
-        printf 'Usage: %s {shell|terminal|customize|desktop|river}\n' "$0" >&2
+        printf 'Usage: %s {shell|terminal|customize|bar|desktop|river}\n' "$0" >&2
         exit 2
         ;;
 esac
