@@ -1,8 +1,8 @@
 # Arch dotfiles
 
-A standalone Arch desktop profile with River, rrwm tiling, Waybar, Zsh,
+A standalone Arch desktop profile with River, rrwm tiling, Zsh,
 Kitty, Fuzzel, Mako, and Swaylock. River uses a solid background and disables
-rrwm animations by default.
+rrwm animations by default. The session starts without a status bar.
 
 ## Try it
 
@@ -18,7 +18,7 @@ and [rrwm](https://github.com/cap153/rrwm) for split-based tiling. The rrwm
 binary is available through the AUR.
 
 ```sh
-sudo pacman -Syu --needed river waybar swaylock swaybg fuzzel mako kitty zsh
+sudo pacman -Syu --needed river swaylock swaybg fuzzel mako kitty zsh
 yay -S --needed rrwm-bin
 ```
 
@@ -41,7 +41,6 @@ enable the corresponding hardware shortcuts. Starship is optional.
 | --- | --- |
 | Keybindings, gaps, borders, window rules, and outputs | `config/river/rrwm.toml` |
 | Startup programs and background | `config/river/init` |
-| Bar layout, widgets, and theme | `config/waybar/config.jsonc` and `config/waybar/style.css` |
 | Prompt | `config/starship.toml` |
 | Shell aliases and defaults | `config/zsh/.zshrc` |
 | Terminal, launcher, notifications, and lock screen | `config/kitty/kitty.conf`, `config/fuzzel/fuzzel.ini`, `config/mako/config`, and `config/swaylock/config` |

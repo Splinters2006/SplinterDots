@@ -28,8 +28,8 @@ case "${1:-}" in
             programs+=(start-hyprland quickshell hyprlock)
             directories+=(hypr quickshell)
         else
-            programs+=(river rrwm waybar swaylock swaybg)
-            directories+=(river waybar swaylock)
+            programs+=(river rrwm swaylock swaybg)
+            directories+=(river swaylock)
         fi
         missing=()
         for program in "${programs[@]}"; do

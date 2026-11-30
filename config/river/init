@@ -12,5 +12,4 @@ else
     swaybg -c '#151a21' &
 fi
 mako &
-waybar &
 exec rrwm

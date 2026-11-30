@@ -11,12 +11,6 @@ smart_borders = "false"
 [window.active]
 border = { width = "2", color = "#80d4c4", resize_color = "#eab47c" }
 
-[waybar]
-tag_icons = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
-focused_style = "<span color='#80d4c4' weight='bold'>"
-occupied_style = "<span color='#e7edf3'>"
-empty_style = "<span color='#a0afbd'>"
-
 [keybindings.super]
 Return = { action = "spawn", args = ["kitty"] }
 d = { action = "spawn", args = ["fuzzel"] }
