@@ -28,6 +28,36 @@ hover_handler = (
 )
 path.write_text(text[:match.start()] + hover_handler + text[match.end():])
 print(f"Enabled hover focus in {path.relative_to(source.parent)}")
+
+move_handler = re.compile(r"(?m)^([ \t]*)Action::MoveInteractive\s*=>\s*\{[ \t]*$")
+moves = []
+for path in source.rglob("*.rs"):
+    text = path.read_text()
+    moves.extend((path, text, match) for match in move_handler.finditer(text))
+if len(moves) != 1:
+    raise SystemExit(f"Expected one rrwm interactive move handler, found {len(moves)}.")
+
+path, text, match = moves[0]
+body = """if let Some(id) = self.focused_window.clone() {
+    let tiled = self.windows.iter().any(|window| {
+        window.id == id && !window.is_floating && !window.is_fullscreen
+    });
+    if tiled {
+        let geometry = self.last_geometry.get(&id).copied();
+        self.perform_action(Action::ToggleFloat);
+        if let Some(geometry) = geometry {
+            if let Some(window) = self.windows.iter_mut().find(|window| window.id == id) {
+                window.float_geo = geometry;
+                window.user_positioned = true;
+            }
+        }
+    }
+}
+"""
+indent = match[1] + "    "
+insertion = chr(10) + chr(10).join(indent + line for line in body.splitlines())
+path.write_text(text[:match.end()] + insertion + text[match.end():])
+print(f"Enabled dragging tiled windows in {path.relative_to(source.parent)}")
 PYTHON
 cargo build --release --locked --manifest-path "$checkout/Cargo.toml"
 "$checkout/target/release/rrwm" --help >/dev/null
@@ -37,4 +67,4 @@ staged=$(mktemp "$destination/.rrwm-hover.XXXXXXXX")
 trap 'rm -f -- "$staged"; rm -rf -- "$checkout"' EXIT
 install -m755 "$checkout/target/release/rrwm" "$staged"
 mv -T -- "$staged" "$destination/rrwm-hover"
-printf '%s\n' 'Hover-focus rrwm is installed. Restart the River session to use it.'
+printf '%s\n' 'rrwm with hover focus and window dragging is installed. Restart the River session to use it.'
