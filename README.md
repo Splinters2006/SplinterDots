@@ -78,6 +78,15 @@ image. Create `config/zsh/local.zsh` for personal aliases and exports. Set
 `config/kitty/local.conf` to override Kitty defaults. Git ignores all three
 local files.
 
+## Touchpad scrolling
+
+Natural scrolling is enabled for touchpads when River starts. From a River
+terminal, run `./bin/touchpad-scroll enabled` to apply it immediately. To use
+traditional scrolling, run it with `disabled` and set
+`RIVER_NATURAL_SCROLL=disabled` in `config/river/local.sh` for future sessions.
+The helper builds on first use with a C compiler, pkg-config, and Wayland's
+scanner. It selects devices with two-finger or edge scrolling.
+
 ## River keys
 
 | Shortcut | Action |

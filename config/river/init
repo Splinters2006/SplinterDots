@@ -20,6 +20,7 @@ if [[ -n "$wallpaper" && -r "$wallpaper" ]]; then
 else
     swaybg -c "${background_color:-#151a21}" &
 fi
+touchpad-scroll "${RIVER_NATURAL_SCROLL:-enabled}" &
 mako &
 river-bar &
 kitty &

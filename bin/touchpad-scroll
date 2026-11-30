@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/arch-dotfiles"
+binary="$cache/touchpad-scroll"
+source_file="$root/src/touchpad-scroll.c"
+
+if [[ ! -x "$binary" || "$source_file" -nt "$binary" || "$0" -nt "$binary" ]]; then
+    protocol_dir=$(pkg-config --variable=pkgdatadir river-protocols)/stable
+    mkdir -p -- "$cache"
+    build=$(mktemp -d "$cache/touchpad-scroll.XXXXXXXX")
+    trap 'rm -rf -- "$build"' EXIT
+
+    wayland-scanner client-header "$protocol_dir/river-libinput-config-v1.xml" "$build/river-libinput-config.h"
+    for protocol in river-libinput-config-v1 river-input-management-v1; do
+        wayland-scanner private-code "$protocol_dir/$protocol.xml" "$build/$protocol.c"
+    done
+    cc -std=c11 -Wall -Wextra -Werror -O2 -I"$build" "$source_file" \
+        "$build/river-libinput-config-v1.c" "$build/river-input-management-v1.c" \
+        $(pkg-config --cflags --libs wayland-client) -o "$build/touchpad-scroll"
+    mv -T -- "$build/touchpad-scroll" "$binary"
+    rmdir -- "$build" 2>/dev/null || true
+fi
+
+"$binary" "${1:-enabled}"
