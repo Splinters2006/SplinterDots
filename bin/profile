@@ -53,9 +53,19 @@ case "${1:-}" in
         if [[ "$1" == hyprland ]]; then
             exec start-hyprland -- -c "$ARCH_DOTFILES_CONFIG/hypr/hyprland.lua"
         fi
+        # rrwm reads this path directly, independent of XDG_CONFIG_HOME.
+        rrwm_config="$HOME/.config/river/rrwm.toml"
+        target="$ARCH_DOTFILES_CONFIG/river/rrwm.toml"
+        mkdir -p -- "${rrwm_config%/*}"
+        if [[ ! -L "$rrwm_config" || "$(readlink -- "$rrwm_config")" != "$target" ]]; then
+            if ! ln -sT -- "$target" "$rrwm_config"; then
+                printf 'River needs the profile config at %s. Move the existing entry aside before starting this profile.\n' "$rrwm_config" >&2
+                exit 1
+            fi
+        fi
         export XDG_CURRENT_DESKTOP=river XDG_SESSION_TYPE=wayland
         export ARCH_DOTFILES_RIVER_PID=$$
-        exec river
+        exec river -c 'exec "$ARCH_DOTFILES_CONFIG/river/init"'
         ;;
     *)
         printf 'Usage: %s {shell|terminal|verify|desktop|river|hyprland}\n' "$0" >&2

@@ -24,11 +24,13 @@ yay -S --needed rrwm-bin
 
 Log in on a TTY after leaving your graphical session and run
 `./bin/profile desktop` (or `./bin/profile river`). Use
-**Super+Shift+Escape** to exit.
+**Super+Shift+Escape** to exit. A Kitty window opens at startup.
 
 The launcher uses its own XDG config directory under
 `~/.local/state/arch-dotfiles/desktop-config` by default. Applications launched
-there inherit that directory and may show fresh settings. Zsh history lives
+there inherit that directory and may show fresh settings. rrwm reads a fixed
+path, so the launcher adds a symlink at `~/.config/river/rrwm.toml` and preserves
+any file already at that path. Zsh history lives
 under `~/.local/state/arch-dotfiles/zsh` by default.
 
 Thunar enables the file manager shortcut. Grim, Slurp, and wl-clipboard

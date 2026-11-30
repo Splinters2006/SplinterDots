@@ -12,4 +12,12 @@ else
     swaybg -c '#151a21' &
 fi
 mako &
-exec rrwm
+kitty &
+if rrwm; then
+    status=0
+else
+    status=$?
+    printf 'rrwm exited with status %s. Closing River to return to the TTY.\n' "$status" >&2
+fi
+kill -TERM "$ARCH_DOTFILES_RIVER_PID"
+exit "$status"
