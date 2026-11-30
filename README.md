@@ -136,7 +136,8 @@ moves tiled windows and snaps them back into the layout on release. If the
 dragged window is centered over another tile, it takes that tile’s place.
 **Super+right-drag** resizes from the side where you press. For tiled windows, it moves the divider on that side when one exists. Windows floated
 with **Super+Space** move and resize freely. Floating windows stack above tiles and below fullscreen windows. The build requires Rust, Git, network
-access to GitHub and crates.io, and the rrwm build dependencies. Restart River
+access to GitHub and crates.io on the first build, and the rrwm build dependencies.
+Later builds reuse the cached source and compiled dependencies. Restart River
 to use the custom binary. Removing
 `${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin/rrwm-hover` restores
 the packaged rrwm on the next session.

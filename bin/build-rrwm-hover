@@ -3,10 +3,37 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 destination="${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin"
-checkout=$(mktemp -d)
-trap 'rm -rf -- "$checkout"' EXIT
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/arch-dotfiles/rrwm"
+revision=5f6f18865c2b55e910d4a96156f6e31f74b80492
+upstream="$cache/source-$revision"
+target="$cache/target"
+mkdir -p -- "$cache"
+exec 9>"$cache/build.lock"
+flock 9
 
-git -c advice.detachedHead=false clone --depth 1 --branch v0.1.3 https://github.com/cap153/rrwm.git "$checkout"
+work=$(mktemp -d "$cache/build.XXXXXXXX")
+staged=
+cleanup() {
+    if [[ -n "$staged" ]]; then
+        rm -f -- "$staged"
+    fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+
+if [[ ! -d "$upstream" ]]; then
+    git -c advice.detachedHead=false clone --depth 1 --branch v0.1.3 \
+        https://github.com/cap153/rrwm.git "$work/upstream"
+    if [[ "$(git -C "$work/upstream" rev-parse HEAD)" != "$revision" ]]; then
+        printf 'The downloaded rrwm tag did not match the expected commit.\n' >&2
+        exit 1
+    fi
+    mv -T -- "$work/upstream" "$upstream"
+fi
+
+checkout="$work/patched"
+mkdir -- "$checkout"
+git -C "$upstream" archive "$revision" | tar -x -C "$checkout"
 python3 - "$checkout" "$root/src/rrwm-drag-resize.rs" <<'PYTHON'
 from pathlib import Path
 import re
@@ -201,12 +228,11 @@ layout = source / "wm/layout.rs"
 layout.write_text(layout.read_text().rstrip() + "\n\n" + Path(sys.argv[2]).read_text())
 print("Enabled hover focus, snap-on-drop, and interactive tiled resizing.")
 PYTHON
-cargo build --release --locked --manifest-path "$checkout/Cargo.toml"
-"$checkout/target/release/rrwm" --help >/dev/null
+cargo build --release --locked --target-dir "$target" --manifest-path "$checkout/Cargo.toml"
+"$target/release/rrwm" --help >/dev/null
 
 mkdir -p "$destination"
 staged=$(mktemp "$destination/.rrwm-hover.XXXXXXXX")
-trap 'rm -f -- "$staged"; rm -rf -- "$checkout"' EXIT
-install -m755 "$checkout/target/release/rrwm" "$staged"
+install -m755 "$target/release/rrwm" "$staged"
 mv -T -- "$staged" "$destination/rrwm-hover"
-printf '%s\n' 'rrwm with hover focus and snapping and window resizing is installed. Restart the River session to use it.'
+printf '%s\n' 'Updated rrwm is installed. Restart River to use it.'
