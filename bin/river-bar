@@ -74,8 +74,17 @@ def battery_status(directory=Path("/sys/class/power_supply")):
         except (OSError, ValueError):
             continue
     if not levels:
-        return ""
-    return f"Bat {round(sum(levels) / len(levels))}%" + (" +" if charging else "")
+        return "", ""
+    percent = round(sum(levels) / len(levels))
+    level = min(100, ((percent + 5) // 10) * 10)
+    if charging and percent == 100:
+        variant = "-charged"
+    elif charging:
+        variant = "-charging"
+        level = min(level, 90)
+    else:
+        variant = ""
+    return f"Bat {percent}%", f"battery-level-{level}{variant}-symbolic"
 
 
 def volume_status():
@@ -84,10 +93,12 @@ def volume_status():
             ["wpctl", "get-volume", AUDIO_SINK], text=True, timeout=2, stderr=subprocess.DEVNULL
         )
         if "[MUTED]" in output:
-            return "Muted"
-        return f"Vol {round(float(output.split()[1]) * 100)}%"
+            return "Muted", "audio-volume-muted-symbolic"
+        percent = round(float(output.split()[1]) * 100)
+        level = "low" if percent < 34 else "medium" if percent < 67 else "high"
+        return f"Vol {percent}%", f"audio-volume-{level}-symbolic"
     except (OSError, ValueError, IndexError, OverflowError, subprocess.SubprocessError):
-        return ""
+        return "", ""
 
 
 def main():
@@ -107,6 +118,9 @@ def main():
         from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell, Pango
     except (ImportError, OSError, ValueError) as error:
         raise SystemExit(f"River bar needs gtk4-layer-shell and python-gobject. {error}") from error
+
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
+        raise SystemExit("Start the bar from your River session.")
 
     def activate(app):
         if app.get_active_window():
@@ -140,66 +154,84 @@ def main():
             except OSError as error:
                 print(error, flush=True)
 
-        def button(label, title, command):
-            widget = Gtk.Button(label=label, tooltip_text=title)
+        def item(label, icon, **label_options):
+            row = Gtk.Box(spacing=6)
+            image = Gtk.Image.new_from_icon_name(icon)
+            image.set_pixel_size(16)
+            text = Gtk.Label(label=label, **label_options)
+            row.append(image)
+            row.append(text)
+            return row, image, text
+
+        def button(content, title, command):
+            widget = Gtk.Button(child=content, tooltip_text=title)
             widget.connect("clicked", lambda _: spawn(command))
             return widget
 
         left = Gtk.Box(spacing=12)
-        launcher = button("Apps", "Open Fuzzel", ["fuzzel"])
+        apps, _, _ = item("Apps", "view-app-grid-symbolic")
+        launcher = button(apps, "Open Fuzzel", ["fuzzel"])
         launcher.add_css_class("apps")
         left.append(launcher)
         if settings.get("show_active_app", True):
-            active = Gtk.Label(xalign=0, max_width_chars=24, ellipsize=Pango.EllipsizeMode.END)
+            active, _, active_text = item("", "application-x-executable-symbolic",
+                                          xalign=0, max_width_chars=24, ellipsize=Pango.EllipsizeMode.END)
             active.add_css_class("active-app")
+            active.set_visible(False)
             left.append(active)
-            Thread(target=follow_rrwm, args=(os.environ["WAYLAND_DISPLAY"],
-                   lambda name: GLib.idle_add(active.set_text, name)), daemon=True).start()
 
-        clock = Gtk.Label()
+            def set_active(name):
+                active_text.set_text(name)
+                active.set_visible(bool(name))
+
+            Thread(target=follow_rrwm, args=(os.environ["WAYLAND_DISPLAY"],
+                   lambda name: GLib.idle_add(set_active, name)), daemon=True).start()
+
+        clock, _, clock_text = item("", "preferences-system-time-symbolic")
         clock.add_css_class("clock")
 
         def set_clock():
-            clock.set_text(datetime.now().strftime(settings["clock_format"]))
+            clock_text.set_text(datetime.now().strftime(settings["clock_format"]))
             return True
 
         set_clock()
         GLib.timeout_add_seconds(1, set_clock)
 
         right = Gtk.Box(spacing=10)
-        volume = None
         if settings.get("show_volume", True) and shutil.which("wpctl"):
-            volume = button("", "Toggle audio mute", ["wpctl", "set-mute", AUDIO_SINK, "toggle"])
+            volume_item, volume_icon, volume_text = item("", "audio-volume-muted-symbolic")
+            volume = button(volume_item, "Toggle audio mute", ["wpctl", "set-mute", AUDIO_SINK, "toggle"])
             volume.set_visible(False)
             right.append(volume)
 
+            def set_volume(label, icon):
+                volume_text.set_text(label)
+                volume_icon.set_from_icon_name(icon or None)
+                volume.set_visible(bool(label))
+
             def poll_volume():
                 while True:
-                    label = volume_status()
-
-                    def update(value):
-                        volume.set_label(value)
-                        volume.set_visible(bool(value))
-
-                    GLib.idle_add(update, label)
+                    GLib.idle_add(set_volume, *volume_status())
                     sleep(3)
 
             Thread(target=poll_volume, daemon=True).start()
 
         if settings.get("show_battery", True):
-            battery = Gtk.Label()
+            battery, battery_icon, battery_text = item("", "battery-level-100-symbolic")
             right.append(battery)
 
             def set_battery():
-                label = battery_status()
-                battery.set_text(label)
+                label, icon = battery_status()
+                battery_text.set_text(label)
+                battery_icon.set_from_icon_name(icon or None)
                 battery.set_visible(bool(label))
                 return True
 
             set_battery()
             GLib.timeout_add_seconds(30, set_battery)
 
-        right.append(button("Settings", "Customize River", [str(ROOT / "bin/customize")]))
+        preferences, _, _ = item("Settings", "emblem-system-symbolic")
+        right.append(button(preferences, "Customize River", [str(ROOT / "bin/customize")]))
         layout = Gtk.CenterBox(start_widget=left, center_widget=clock, end_widget=right)
         layout.set_size_request(-1, height)
         window.set_child(layout)
