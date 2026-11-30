@@ -142,11 +142,6 @@ if std::mem::take(&mut state.resize_from_pointer) && state.pending_op_start {
 }
 """, "    ")
 
-edit(r"^([ \t]*)new_geo\.x\s*=\s*initial_geo\.x\s*\+\s*dx;[ \t]*$", "floating left-edge anchor",
-     lambda m: m[1] + "new_geo.x = initial_geo.x + initial_geo.w - new_geo.w;")
-edit(r"^([ \t]*)new_geo\.y\s*=\s*initial_geo\.y\s*\+\s*dy;[ \t]*$", "floating top-edge anchor",
-     lambda m: m[1] + "new_geo.y = initial_geo.y + initial_geo.h - new_geo.h;")
-
 add_after(r"^([ \t]*)\w+::OpDelta \{ dx, dy \} => \{[ \t]*$", "pointer-motion handler", """\
 if let Some(resize) = &mut state.tiled_resize {
     if let Some(id) = &state.pointer_op_target {
