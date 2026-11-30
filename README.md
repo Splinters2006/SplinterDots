@@ -103,7 +103,7 @@ scanner. It selects devices with two-finger or edge scrolling.
 | Super+L | Lock |
 | Super+Shift+S | Copy a selected screenshot to the clipboard |
 | Super+Shift+R / Super+Shift+Escape | Reload / exit |
-| Super+left drag / Super+right drag | Move / resize with the mouse |
+| Super+left drag / Super+right drag | Move and snap / resize in place (custom rrwm build) |
 | Laptop keys | Speaker and mic mute, volume, display and keyboard backlight, and media controls |
 
 The tools shortcut jumps to workspace 10. rrwm has no documented equivalent for
@@ -114,8 +114,10 @@ repeat flags on the laptop keys.
 
 `./bin/build-rrwm-hover` builds rrwm v0.1.3 with hover focus and installs it
 under the profile's state directory. With this build, **Super+left-drag**
-automatically floats a tiled window and moves it. **Super+Space** tiles it
-again. The build requires Rust, Git, network
+moves tiled windows and snaps them back into the layout on release. If the
+dragged window is centered over another tile, it takes that tile’s place.
+**Super+right-drag** resizes tiled windows within the layout. Windows floated
+with **Super+Space** move and resize freely. The build requires Rust, Git, network
 access to GitHub and crates.io, and the rrwm build dependencies. Restart River
 to use the custom binary. Removing
 `${XDG_STATE_HOME:-$HOME/.local/state}/arch-dotfiles/bin/rrwm-hover` restores

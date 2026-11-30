@@ -12,52 +12,124 @@ import re
 import sys
 
 source = Path(sys.argv[1]) / "src"
-handler = re.compile(r"(?m)^([ \t]*)(\w+::)WindowInteraction\s*\{\s*window\s*\}(?=\s*=>)")
-matches = []
-for path in source.rglob("*.rs"):
-    text = path.read_text()
-    matches.extend((path, text, match) for match in handler.finditer(text))
-if len(matches) != 1:
-    raise SystemExit(f"Expected one rrwm window-interaction handler, found {len(matches)}.")
 
-path, text, match = matches[0]
-indent, event = match.groups()
-hover_handler = (
-    f"{indent}{event}PointerEnter {{ window }}"
-    f" | {event}WindowInteraction {{ window }}"
-)
-path.write_text(text[:match.start()] + hover_handler + text[match.end():])
-print(f"Enabled hover focus in {path.relative_to(source.parent)}")
 
-move_handler = re.compile(r"(?m)^([ \t]*)Action::MoveInteractive\s*=>\s*\{[ \t]*$")
-moves = []
-for path in source.rglob("*.rs"):
-    text = path.read_text()
-    moves.extend((path, text, match) for match in move_handler.finditer(text))
-if len(moves) != 1:
-    raise SystemExit(f"Expected one rrwm interactive move handler, found {len(moves)}.")
+def edit(pattern, description, replacement):
+    matches = []
+    for path in source.rglob("*.rs"):
+        text = path.read_text()
+        matches.extend((path, text, match) for match in re.finditer(pattern, text, re.MULTILINE))
+    if len(matches) != 1:
+        raise SystemExit(f"Expected one rrwm {description}, found {len(matches)}.")
+    path, text, match = matches[0]
+    path.write_text(text[:match.start()] + replacement(match) + text[match.end():])
 
-path, text, match = moves[0]
-body = """if let Some(id) = self.focused_window.clone() {
+
+def add_after(pattern, description, body, extra_indent=""):
+    def insert(match):
+        indent = match[1] + extra_indent
+        return match[0] + "\n" + "\n".join(indent + line for line in body.splitlines())
+
+    edit(pattern, description, insert)
+
+
+edit(r"^([ \t]*)(\w+::)WindowInteraction\s*\{\s*window\s*\}(?=\s*=>)",
+     "window-interaction handler",
+     lambda m: f"{m[1]}{m[2]}PointerEnter {{ window }} | {m[2]}WindowInteraction {{ window }}")
+
+add_after(r"^([ \t]*)pub pointer_op_edges: u32,[ \t]*$", "pointer state declaration", """\
+pub snap_drag_window: Option<wayland_backend::client::ObjectId>,
+pub tiled_resize_delta: Option<(i32, i32)>,
+""")
+add_after(r"^([ \t]*)pointer_op_edges: 0,[ \t]*$", "pointer state initializer", """\
+snap_drag_window: None,
+tiled_resize_delta: None,
+""")
+add_after(r"^([ \t]*)Action::MoveInteractive\s*=>\s*\{[ \t]*$", "interactive move handler", """\
+if self.pointer_op_mode != crate::wm::PointerOpMode::None || self.pending_op_end {
+    return;
+}
+if let Some(id) = self.focused_window.clone() {
     let tiled = self.windows.iter().any(|window| {
         window.id == id && !window.is_floating && !window.is_fullscreen
     });
     if tiled {
         let geometry = self.last_geometry.get(&id).copied();
         self.perform_action(Action::ToggleFloat);
-        if let Some(geometry) = geometry {
-            if let Some(window) = self.windows.iter_mut().find(|window| window.id == id) {
+        if let Some(window) = self.windows.iter_mut().find(|window| window.id == id && window.is_floating) {
+            self.snap_drag_window = Some(id);
+            if let Some(geometry) = geometry {
                 window.float_geo = geometry;
                 window.user_positioned = true;
             }
         }
     }
 }
-"""
-indent = match[1] + "    "
-insertion = chr(10) + chr(10).join(indent + line for line in body.splitlines())
-path.write_text(text[:match.end()] + insertion + text[match.end():])
-print(f"Enabled dragging tiled windows in {path.relative_to(source.parent)}")
+""", "    ")
+add_after(r"^([ \t]*)Action::ResizeInteractive\s*=>\s*\{[ \t]*$", "interactive resize handler", """\
+if self.pointer_op_mode != crate::wm::PointerOpMode::None || self.pending_op_end {
+    return;
+}
+if let Some(id) = self.focused_window.clone() {
+    let key = self.windows.iter().find(|window| {
+        window.id == id && !window.is_floating && !window.is_fullscreen
+    }).and_then(|window| Some((window.output.clone()?, window.tags)));
+    if let Some(key) = key {
+        if self.layout_roots.contains_key(&key) {
+            self.pointer_op_mode = crate::wm::PointerOpMode::Resize;
+            self.pointer_op_target = Some(id);
+            self.tiled_resize_delta = Some((0, 0));
+            self.pending_op_start = true;
+            return;
+        }
+    }
+}
+""", "    ")
+add_after(r"^([ \t]*)\w+::OpDelta \{ dx, dy \} => \{[ \t]*$", "pointer-motion handler", """\
+if let Some((last_x, last_y)) = state.tiled_resize_delta {
+    use crate::wm::layout::ResizeAxis;
+    state.tiled_resize_delta = Some((dx, dy));
+    if let Some(id) = &state.pointer_op_target {
+        let key = state.windows.iter().find(|window| {
+            &window.id == id && !window.is_floating && !window.is_fullscreen
+        }).and_then(|window| Some((window.output.clone()?, window.tags)));
+        if let Some(key) = key {
+            if let (Some(output), Some(tree)) = (state.outputs.get(&key.0), state.layout_roots.get_mut(&key)) {
+                tree.apply_resize(id, output.usable_area, ResizeAxis::Horizontal, dx - last_x);
+                tree.apply_resize(id, output.usable_area, ResizeAxis::Vertical, dy - last_y);
+            }
+        }
+    }
+    return;
+}
+""", "    ")
+add_after(r"^([ \t]*)\w+::OpRelease\s*=>\s*\{[ \t]*$", "pointer-release handler", """\
+state.tiled_resize_delta = None;
+if let Some(id) = state.snap_drag_window.take() {
+    if state.pointer_op_target.as_ref() == Some(&id) {
+        let drop = state.windows.iter().find(|window| {
+            window.id == id && window.is_floating && !window.is_fullscreen && !window.is_minimized
+        }).and_then(|window| Some(((window.output.clone()?, window.tags), window.float_geo)));
+        if let Some((key, geometry)) = drop {
+            let center = (geometry.x + geometry.w / 2, geometry.y + geometry.h / 2);
+            let target = state.windows.iter().find(|window| {
+                !window.is_floating && !window.is_minimized
+                    && window.output.as_ref() == Some(&key.0) && window.tags == key.1
+                    && state.last_geometry.get(&window.id).is_some_and(|area| {
+                        center.0 >= area.x && center.0 < area.x + area.w
+                            && center.1 >= area.y && center.1 < area.y + area.h
+                    })
+            }).map(|window| window.id.clone());
+            state.focused_window = Some(id.clone());
+            state.perform_action(crate::wm::actions::Action::ToggleFloat);
+            if let (Some(target), Some(tree)) = (target, state.layout_roots.get_mut(&key)) {
+                crate::wm::layout::LayoutNode::swap_windows(tree, &id, &target);
+            }
+        }
+    }
+}
+""", "    ")
+print("Enabled hover focus, snap-on-drop, and interactive tiled resizing.")
 PYTHON
 cargo build --release --locked --manifest-path "$checkout/Cargo.toml"
 "$checkout/target/release/rrwm" --help >/dev/null
@@ -67,4 +139,4 @@ staged=$(mktemp "$destination/.rrwm-hover.XXXXXXXX")
 trap 'rm -f -- "$staged"; rm -rf -- "$checkout"' EXIT
 install -m755 "$checkout/target/release/rrwm" "$staged"
 mv -T -- "$staged" "$destination/rrwm-hover"
-printf '%s\n' 'rrwm with hover focus and window dragging is installed. Restart the River session to use it.'
+printf '%s\n' 'rrwm with hover focus and snapping and window resizing is installed. Restart the River session to use it.'
