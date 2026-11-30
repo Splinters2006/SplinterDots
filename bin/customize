@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import tomllib
 
@@ -26,6 +27,8 @@ def section_bounds(text, section):
     if section is None:
         return 0, len(text)
     headers = list(re.finditer(r"(?m)^[ \t]*\[([^\[\]\n]+)\][^\n]*\n", text))
+    if section == "":
+        return 0, headers[0].start() if headers else len(text)
     for i, header in enumerate(headers):
         if header[1] == section:
             end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
@@ -58,12 +61,14 @@ def atomic_write(path, content):
 
 
 class Page:
-    def __init__(self, title, file, load, encode, message, text_editor=False):
+    def __init__(self, title, file, load, encode, message, text_editor=False, description=None):
         self.path = CONFIG / file
         self.load = load
         self.encode = encode
         self.message = message
         self.fields = {}
+        self.choices = {}
+        self.previous = None
         self.widget = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         self.widget.set_margin_top(24)
         self.widget.set_margin_bottom(24)
@@ -73,6 +78,10 @@ class Page:
         heading = Gtk.Label(label=title, xalign=0)
         heading.add_css_class("title-1")
         self.widget.append(heading)
+        if description:
+            hint = Gtk.Label(label=description, xalign=0, wrap=True)
+            hint.add_css_class("dim-label")
+            self.widget.append(hint)
         self.form = Gtk.Grid(column_spacing=20, row_spacing=12)
         if text_editor:
             self.buffer = Gtk.TextBuffer()
@@ -83,22 +92,28 @@ class Page:
             scroll.set_has_frame(True)
             self.widget.append(scroll)
         else:
-            self.widget.append(self.form)
-        self.widget.append(Gtk.Label(vexpand=not text_editor))
+            scroll = Gtk.ScrolledWindow(vexpand=True, child=self.form)
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            self.form.set_valign(Gtk.Align.START)
+            self.widget.append(scroll)
 
         actions = Gtk.Box(spacing=8)
         self.status = Gtk.Label(xalign=0, wrap=True, hexpand=True)
-        actions.append(self.status)
-        reload_button = Gtk.Button(label="Reload")
+        self.widget.append(self.status)
+        actions.set_halign(Gtk.Align.END)
+        self.undo_button = Gtk.Button(label="Undo last save", sensitive=False)
+        self.undo_button.connect("clicked", lambda _: self.undo())
+        actions.append(self.undo_button)
+        reload_button = Gtk.Button(label="Discard edits")
         reload_button.connect("clicked", lambda _: self.refresh())
         actions.append(reload_button)
-        save_button = Gtk.Button(label="Save")
+        save_button = Gtk.Button(label="Save changes")
         save_button.add_css_class("suggested-action")
         save_button.connect("clicked", lambda _: self.save())
         actions.append(save_button)
         self.widget.append(actions)
 
-    def field(self, name, caption, bounds=None, switch=False):
+    def field(self, name, caption, bounds=None, switch=False, options=None, picker=False):
         label = Gtk.Label(label=caption, xalign=0)
         if switch:
             control = Gtk.Switch(halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
@@ -106,8 +121,15 @@ class Page:
             control = Gtk.SpinButton.new_with_range(*bounds)
             control.set_halign(Gtk.Align.START)
             control.set_numeric(True)
+        elif options:
+            self.choices[name] = list(options)
+            control = Gtk.DropDown.new_from_strings(list(options.values()))
+            control.set_halign(Gtk.Align.START)
+        elif picker:
+            control = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False), halign=Gtk.Align.START)
         else:
             control = Gtk.Entry(hexpand=True)
+        label.set_mnemonic_widget(control)
         row = len(self.fields)
         self.form.attach(label, 0, row, 1, 1)
         self.form.attach(control, 1, row, 1, 1)
@@ -127,6 +149,16 @@ class Page:
                         widget.set_active(value)
                     elif isinstance(widget, Gtk.SpinButton):
                         widget.set_value(float(value))
+                    elif isinstance(widget, Gtk.DropDown):
+                        if value not in self.choices[key]:
+                            self.choices[key].append(value)
+                            widget.get_model().append(f"Custom · {value}")
+                        widget.set_selected(self.choices[key].index(value))
+                    elif isinstance(widget, Gtk.ColorDialogButton):
+                        rgba = Gdk.RGBA()
+                        if not rgba.parse(value):
+                            raise ValueError(f"Invalid color in {self.path.name}.")
+                        widget.set_rgba(rgba)
                     else:
                         widget.set_text(str(value))
             self.original = current
@@ -134,11 +166,15 @@ class Page:
         except (OSError, ValueError, KeyError) as error:
             self.status.set_text(str(error))
 
+    def read_current(self):
+        current = self.path.read_text() if self.path.exists() else ""
+        if self.original != current:
+            raise ValueError("Settings changed on disk. Select Discard edits to load the latest copy.")
+        return current
+
     def save(self):
         try:
-            current = self.path.read_text() if self.path.exists() else ""
-            if self.original != current:
-                raise ValueError("Settings changed on disk. Reload before saving.")
+            current = self.read_current()
             if hasattr(self, "buffer"):
                 values = self.buffer.get_text(*self.buffer.get_bounds(), False)
             else:
@@ -149,14 +185,36 @@ class Page:
                     elif isinstance(widget, Gtk.SpinButton):
                         widget.update()
                         values[key] = f"{widget.get_value():.{widget.get_digits()}f}"
+                    elif isinstance(widget, Gtk.DropDown):
+                        values[key] = self.choices[key][widget.get_selected()]
+                    elif isinstance(widget, Gtk.ColorDialogButton):
+                        rgba = widget.get_rgba()
+                        values[key] = "#" + "".join(f"{round(channel * 255):02x}"
+                                                     for channel in (rgba.red, rgba.green, rgba.blue))
                     else:
-                        values[key] = f"{widget.get_value():.{widget.get_digits()}f}".strip()
+                        values[key] = widget.get_text().strip()
             result = self.encode(current, values)
             if result != current:
                 atomic_write(self.path, result)
+                self.previous = (result, current)
+                self.undo_button.set_sensitive(True)
             self.refresh()
             self.status.set_text(self.message)
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError, IndexError) as error:
+            self.status.set_text(str(error))
+
+    def undo(self):
+        try:
+            current = self.read_current()
+            saved, previous = self.previous
+            if saved != current:
+                raise ValueError("This file changed after your save. Undo is unavailable.")
+            atomic_write(self.path, previous)
+            self.previous = None
+            self.undo_button.set_sensitive(False)
+            self.refresh()
+            self.status.set_text("Last save undone. " + self.message.removeprefix("Saved. "))
+        except (OSError, ValueError) as error:
             self.status.set_text(str(error))
 
 
@@ -208,7 +266,7 @@ def background_load(source):
 
 def background_save(source, values):
     image = values["image"]
-    if image and not Path(image).expanduser().is_file():
+    if "\n" in image or "\r" in image or (image and not Path(image).expanduser().is_file()):
         raise ValueError("Choose an existing image file or clear the image path.")
     return color(values["color"]) + "\n" + (str(Path(image).expanduser().absolute()) if image else "") + "\n"
 
@@ -220,9 +278,152 @@ def bindings_save(source, edited):
     return edited
 
 
+BAR_DEFAULTS = {
+    "enabled": True,
+    "position": "top",
+    "height": 34,
+    "clock_format": "%a %d %b  %H:%M",
+    "show_active_app": True,
+    "show_volume": True,
+    "show_battery": True,
+    "show_bluetooth": True,
+}
+
+
+def bar_load(source):
+    data = tomllib.loads(source)
+    return {key: data.get(key, default) for key, default in BAR_DEFAULTS.items()}
+
+
+def bar_save(source, values):
+    for key, value in values.items():
+        if key == "height":
+            value = int(value)
+        encoded = str(value).lower() if isinstance(value, bool) else json.dumps(value, ensure_ascii=False)
+        if key in tomllib.loads(source):
+            source = set_option(source, key, encoded, r"[ \t]*=[ \t]*")
+        else:
+            source = source.rstrip() + f"\n{key} = {encoded}\n"
+    tomllib.loads(source)
+    return source
+
+
+def notifications_load(source):
+    load, _ = text_settings(("default-timeout", "max-visible"), "=", "")
+    values = load(source)
+    return {"seconds": int(values["default-timeout"]) / 1000, "max-visible": values["max-visible"]}
+
+
+def notifications_save(source, values):
+    source = set_option(source, "default-timeout", str(round(float(values["seconds"]) * 1000)), "=", "")
+    return set_option(source, "max-visible", values["max-visible"], "=", "")
+
+
+def touchpad_load(source):
+    return {"enabled": source.strip() != "disabled"}
+
+
+def touchpad_save(source, values):
+    return "enabled\n" if values["enabled"] else "disabled\n"
+
+
+def advanced_save(file, edited):
+    if file == "river/rrwm.toml":
+        return bindings_save("", edited)
+    if file.endswith(".toml"):
+        data = tomllib.loads(edited)
+        if file == "bar/settings.toml":
+            if data.get("position") not in ("top", "bottom"):
+                raise ValueError("Bar position must be top or bottom.")
+            height = data.get("height")
+            if type(height) is not int or not 30 <= height <= 96:
+                raise ValueError("Bar height must be between 30 and 96.")
+            if not isinstance(data.get("clock_format"), str):
+                raise ValueError("Keep a clock format for the bar.")
+    if file in ("river/init", "river/local.sh", "zsh/.zshrc", "zsh/local.zsh"):
+        interpreter = "zsh" if file.startswith("zsh/") else "bash"
+        check = subprocess.run([interpreter, "-n"], input=edited, text=True, capture_output=True)
+        if check.returncode:
+            raise ValueError(check.stderr.strip())
+    return edited
+
+
+def build_advanced():
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    files = {
+        "Window rules and keybindings": "river/rrwm.toml",
+        "Startup commands": "river/init",
+        "Local startup overrides": "river/local.sh",
+        "Bar settings": "bar/settings.toml",
+        "Bar stylesheet": "bar/style.css",
+        "Terminal": "kitty/kitty.conf",
+        "Terminal overrides": "kitty/local.conf",
+        "Launcher": "fuzzel/fuzzel.ini",
+        "Notifications": "mako/config",
+        "Lock screen": "swaylock/config",
+        "Shell": "zsh/.zshrc",
+        "Local shell settings": "zsh/local.zsh",
+        "Shell prompt": "starship.toml",
+    }
+    picker = Gtk.DropDown.new_from_strings(list(files))
+    picker.set_halign(Gtk.Align.START)
+    picker.set_margin_start(28)
+    picker.set_margin_top(22)
+    outer.append(picker)
+    editors = Gtk.Stack(vexpand=True)
+    outer.append(editors)
+    opened = {}
+
+    def select(*_):
+        file = list(files.values())[picker.get_selected()]
+        if file not in opened:
+            page = Page(file, file, None, lambda _source, edited: advanced_save(file, edited),
+                        "Saved. Reopen the affected app or sign out and back in to apply.",
+                        text_editor=True)
+            opened[file] = page
+            editors.add_named(page.widget, file)
+            page.refresh()
+        editors.set_visible_child_name(file)
+
+    picker.connect("notify::selected", select)
+    select()
+    return outer
+
+
+def build_home(stack, pages):
+    home = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                   margin_top=30, margin_bottom=24, margin_start=28, margin_end=28)
+    title = Gtk.Label(label="Dotfiles Home", xalign=0)
+    title.add_css_class("title-1")
+    home.append(title)
+    intro = Gtk.Label(label="Choose what you’d like to change.", xalign=0, wrap=True)
+    intro.add_css_class("dim-label")
+    home.append(intro)
+
+    cards = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
+    for index, (name, _, description, icon_name) in enumerate(pages):
+        icon = Gtk.Image.new_from_icon_name(icon_name)
+        icon.set_pixel_size(22)
+        copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
+        heading = Gtk.Label(label=name, xalign=0)
+        heading.add_css_class("heading")
+        copy.append(heading)
+        hint = Gtk.Label(label=description, xalign=0, wrap=True, max_width_chars=28)
+        hint.add_css_class("dim-label")
+        copy.append(hint)
+        content = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
+        content.append(icon)
+        content.append(copy)
+        button = Gtk.Button(child=content, hexpand=True)
+        button.connect("clicked", lambda _button, destination=name.lower(): stack.set_visible_child_name(destination))
+        cards.attach(button, index % 2, index // 2, 1, 1)
+    home.append(cards)
+    return Gtk.ScrolledWindow(vexpand=True, child=home)
+
+
 def build_window(app):
-    window = Gtk.ApplicationWindow(application=app, title="River Settings")
-    window.set_default_size(770, 550)
+    window = Gtk.ApplicationWindow(application=app, title="Dotfiles Home")
+    window.set_default_size(880, 650)
     stack = Gtk.Stack(hexpand=True, vexpand=True)
     sidebar = Gtk.StackSidebar(stack=stack)
     sidebar.set_size_request(155, -1)
@@ -232,16 +433,20 @@ def build_window(app):
     shell.append(stack)
     window.set_child(shell)
 
-    desktop = Page("Window behavior", "river/rrwm.toml", desktop_load, desktop_save,
-                   "Saved. Reload rrwm with Super+Shift+R. Keyboard layout takes effect next session.")
-    desktop.field("layout", "Keyboard layout")
+    desktop = Page("Windows and keyboard", "river/rrwm.toml", desktop_load, desktop_save,
+                   "Saved. Press Super+Shift+R to apply window changes. Keyboard layout applies next sign-in.",
+                   description="Adjust how windows fit together and which keyboard layout River uses.")
+    desktop.field("layout", "Keyboard layout", options={
+        "us": "English (US)", "gb": "English (UK)", "be": "Belgian", "fr": "French",
+        "de": "German", "es": "Spanish", "nl": "Dutch",
+    })
     desktop.field("gaps", "Window gaps (px)", (0, 40, 1))
-    desktop.field("smart_borders", "Smart borders", switch=True)
+    desktop.field("smart_borders", "Hide borders around a single window", switch=True)
     desktop.field("enable", "Animations", switch=True)
 
     background = Page("Desktop background", "river/background", background_load,
                       background_save, "Saved. The background changes next session.")
-    background.field("color", "Solid color")
+    background.field("color", "Solid color", picker=True)
     image = background.field("image", "Wallpaper path")
     browse = Gtk.Button(label="Choose image…", halign=Gtk.Align.START)
 
@@ -265,7 +470,12 @@ def build_window(app):
         dialog.open(window, None, selected)
 
     browse.connect("clicked", choose)
-    background.form.attach(browse, 1, 2, 1, 1)
+    image_actions = Gtk.Box(spacing=8)
+    image_actions.append(browse)
+    clear = Gtk.Button(label="Use solid color")
+    clear.connect("clicked", lambda _: image.set_text(""))
+    image_actions.append(clear)
+    background.form.attach(image_actions, 1, 2, 1, 1)
 
     load, save = text_settings(("font_family", "font_size", "window_padding_width",
                                 "background", "foreground", "cursor"), r"[ \t]+")
@@ -274,9 +484,9 @@ def build_window(app):
     terminal.field("font_family", "Font family")
     terminal.field("font_size", "Font size", (6, 48, 0.5)).set_digits(1)
     terminal.field("window_padding_width", "Padding (px)", (0, 40, 1))
-    terminal.field("background", "Background color")
-    terminal.field("foreground", "Text color")
-    terminal.field("cursor", "Cursor color")
+    terminal.field("background", "Background color", picker=True)
+    terminal.field("foreground", "Text color", picker=True)
+    terminal.field("cursor", "Cursor color", picker=True)
 
     load, save = text_settings(("font", "width", "lines"), r"\s*=\s*", "main")
     launcher = Page("Fuzzel launcher", "fuzzel/fuzzel.ini", load, save,
@@ -285,19 +495,82 @@ def build_window(app):
     launcher.field("width", "Width (characters)", (10, 100, 1))
     launcher.field("lines", "Visible results", (3, 30, 1))
 
-    shortcuts = Page("Keybindings and rules", "river/rrwm.toml", None, bindings_save,
-                     "Saved. Reload rrwm with Super+Shift+R.", text_editor=True)
+    bar = Page("Status bar", "bar/settings.toml", bar_load, bar_save,
+               "Saved. Bar changes take effect next sign-in.",
+               description="Choose where the bar sits and which items it shows.")
+    bar.field("enabled", "Show the bar", switch=True)
+    bar.field("position", "Screen edge", options={"top": "Top", "bottom": "Bottom"})
+    bar.field("height", "Height (px)", (30, 96, 1))
+    clock_options = {
+        "%a %d %b  %H:%M": "Date and 24-hour time",
+        "%a %d %b  %I:%M %p": "Date and 12-hour time",
+        "%H:%M": "24-hour time only",
+        "%I:%M %p": "12-hour time only",
+    }
+    bar.field("clock_format", "Clock style", options=clock_options)
+    bar.field("show_active_app", "Active app", switch=True)
+    bar.field("show_volume", "Volume button", switch=True)
+    bar.field("show_battery", "Battery level", switch=True)
+    bar.field("show_bluetooth", "Bluetooth button", switch=True)
 
-    for name, page in (("Desktop", desktop), ("Background", background),
-                       ("Terminal", terminal), ("Launcher", launcher), ("Keybindings", shortcuts)):
-        stack.add_titled(page.widget, name.lower(), name)
+    touchpad = Page("Touchpad", "river/natural-scroll", touchpad_load, touchpad_save,
+                   "Saved. Scroll direction changes the next time you sign in.",
+                   description="With natural scrolling, the page follows the motion of your fingers.")
+    touchpad.field("enabled", "Natural scrolling", switch=True)
+
+    shortcuts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                        margin_top=24, margin_bottom=24, margin_start=28, margin_end=28)
+    heading = Gtk.Label(label="Keyboard shortcuts", xalign=0)
+    heading.add_css_class("title-1")
+    shortcuts.append(heading)
+    shortcut_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+    for action, shortcut in (
+        ("Open apps", "Super + R"), ("Open this app", "Super + W"),
+        ("Open a terminal", "Super + T"), ("Close a window", "Super + Q"),
+        ("Switch workspace", "Super + 1–9"), ("Move a window", "Super + left-drag"),
+        ("Resize a window", "Super + right-drag"), ("Take a screenshot", "Super + Shift + S"),
+        ("Lock the screen", "Super + L"),
+    ):
+        row = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
+        row.append(Gtk.Label(label=action, xalign=0, hexpand=True))
+        row.append(Gtk.Label(label=shortcut, xalign=1))
+        shortcut_list.append(row)
+    shortcut_list.add_css_class("boxed-list")
+    shortcuts.append(Gtk.ScrolledWindow(vexpand=True, child=shortcut_list))
+    edit = Gtk.Button(label="Edit shortcut configuration", halign=Gtk.Align.START)
+    edit.connect("clicked", lambda _: stack.set_visible_child_name("advanced"))
+    shortcuts.append(edit)
+
+    notifications = Page("Notifications", "mako/config", notifications_load, notifications_save,
+                         "Saved. Notification changes take effect next sign-in.",
+                         description="Choose how many notifications appear and how long they stay on screen. Use 0 seconds to leave them open.")
+    notifications.field("seconds", "Dismiss after (seconds)", (0, 60, 0.5)).set_digits(1)
+    notifications.field("max-visible", "Maximum visible at once", (1, 10, 1))
+
+    advanced = build_advanced()
+    pages = [
+        ("Background", background.widget, "Pick a wallpaper or a solid color", "preferences-desktop-wallpaper-symbolic"),
+        ("Status bar", bar.widget, "Choose the bar’s position and what appears on it", "view-more-horizontal-symbolic"),
+        ("Windows", desktop.widget, "Change spacing, animations, and keyboard layout", "view-dual-symbolic"),
+        ("Touchpad", touchpad.widget, "Change the direction of two-finger scrolling", "input-touchpad-symbolic"),
+        ("Shortcuts", shortcuts, "Find the keys for common actions", "preferences-desktop-keyboard-shortcuts-symbolic"),
+        ("Terminal", terminal.widget, "Pick colors and adjust the font size", "utilities-terminal-symbolic"),
+        ("Launcher", launcher.widget, "Change how the app picker looks", "view-app-grid-symbolic"),
+        ("Notifications", notifications.widget, "Choose how long messages stay on screen", "preferences-system-notifications-symbolic"),
+        ("Advanced", advanced, "Edit configuration files directly", "document-properties-symbolic"),
+    ]
+    stack.add_titled(build_home(stack, pages), "home", "Home")
+    for name, widget, _, _ in pages:
+        stack.add_titled(widget, name.lower(), name)
+    for page in (background, bar, desktop, touchpad, terminal, launcher, notifications):
         page.refresh()
+    stack.set_visible_child_name("home")
     window.present()
 
 
 if __name__ == "__main__":
     if not Gtk.init_check() or Gdk.Display.get_default() is None:
-        raise SystemExit("River Settings needs a graphical session. Open it from your River terminal.")
+        raise SystemExit("Dotfiles Home needs a graphical session. Open it from your River terminal.")
     app = Gtk.Application(application_id="local.archdotfiles.Customize",
                           flags=Gio.ApplicationFlags.NON_UNIQUE)
     app.connect("activate", build_window)

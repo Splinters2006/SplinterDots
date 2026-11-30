@@ -40,8 +40,8 @@ enable the corresponding hardware shortcuts. Starship is optional.
 ## Bar
 
 The panel shows the active app, clock, volume, and battery with symbolic icons.
-Click the volume indicator to toggle mute. Battery appears when available. **Apps** opens Fuzzel and **Settings** opens River
-Settings. The Bluetooth button opens Overskride when installed. The panel is enabled by default and launches from the River startup script.
+Click the volume indicator to toggle mute. Battery appears when available. **Apps** opens Fuzzel and **Settings** opens
+Dotfiles Home. The Bluetooth button opens Overskride when installed. The panel is enabled by default and launches from the River startup script.
 
 ```sh
 sudo pacman -Syu --needed gtk4-layer-shell python-gobject
@@ -53,14 +53,18 @@ session. Set position, height, clock format, or visible status items in
 `config/bar/settings.toml` and colors in `config/bar/style.css`. Set
 `enabled = false` to disable the panel on the next launch.
 
-## Customize
+## Dotfiles Home
 
-Press **Super+W** or run `./bin/profile customize`. The GTK interface edits
-the desktop background, keyboard layout, window gaps, animations, Kitty,
-Fuzzel, and rrwm keybindings. It needs `python-gobject` and `gtk4` for the
-interface. Each tab saves its own settings and shows when the change takes
-effect. **Super+Shift+W** opens the rrwm TOML directly in your terminal editor.
+Click **Settings** in the bar or press **Super+W** to open Dotfiles Home.
+Choose a card for wallpaper, the status bar, windows, touchpad, terminal,
+launcher, or notifications. **Shortcuts** lists common actions and
+**Advanced** opens the profile’s configuration files for direct editing.
+The app needs `python-gobject` and `gtk4`.
 
+Use **Save changes** to apply a page’s edits. The page tells you whether to
+reopen an app, reload rrwm, or sign out and back in. **Undo last save** is
+available on that page while Dotfiles Home stays open. **Super+Shift+W**
+opens the rrwm TOML directly in your terminal editor.
 
 | Area | Where to edit |
 | --- | --- |
@@ -80,10 +84,12 @@ local files.
 
 ## Touchpad scrolling
 
-Natural scrolling is enabled for touchpads when River starts. From a River
+Natural scrolling is enabled for touchpads when River starts. Change it on the
+**Touchpad** page in Dotfiles Home. From a River
 terminal, run `./bin/touchpad-scroll enabled` to apply it immediately. To use
 traditional scrolling, run it with `disabled` and set
 `RIVER_NATURAL_SCROLL=disabled` in `config/river/local.sh` for future sessions.
+The local startup override takes precedence over the setting in Dotfiles Home.
 The helper builds on first use with a C compiler, pkg-config, and Wayland's
 scanner. It selects devices with two-finger or edge scrolling.
 

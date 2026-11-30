@@ -239,7 +239,7 @@ def main():
             right.append(button(bluetooth, "Open Overskride", ["overskride"]))
 
         preferences, _, _ = item("Settings", "emblem-system-symbolic")
-        right.append(button(preferences, "Customize River", [str(ROOT / "bin/customize")]))
+        right.append(button(preferences, "Open Dotfiles Home", [str(ROOT / "bin/customize")]))
         layout = Gtk.CenterBox(start_widget=left, center_widget=clock, end_widget=right)
         layout.set_size_request(-1, height)
         window.set_child(layout)

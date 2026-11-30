@@ -20,7 +20,11 @@ if [[ -n "$wallpaper" && -r "$wallpaper" ]]; then
 else
     swaybg -c "${background_color:-#151a21}" &
 fi
-touchpad-scroll "${RIVER_NATURAL_SCROLL:-enabled}" &
+natural_scroll=enabled
+if [[ -r "$XDG_CONFIG_HOME/river/natural-scroll" ]]; then
+    IFS= read -r natural_scroll < "$XDG_CONFIG_HOME/river/natural-scroll" || true
+fi
+touchpad-scroll "${RIVER_NATURAL_SCROLL:-${natural_scroll:-enabled}}" &
 mako &
 river-bar &
 kitty &
