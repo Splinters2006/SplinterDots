@@ -113,7 +113,7 @@ class Page:
         actions.append(save_button)
         self.widget.append(actions)
 
-    def field(self, name, caption, bounds=None, switch=False, options=None, picker=False):
+    def field(self, name, caption, bounds=None, switch=False, options=None, picker=False, row=None):
         label = Gtk.Label(label=caption, xalign=0)
         if switch:
             control = Gtk.Switch(halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
@@ -130,7 +130,8 @@ class Page:
         else:
             control = Gtk.Entry(hexpand=True)
         label.set_mnemonic_widget(control)
-        row = len(self.fields)
+        if row is None:
+            row = len(self.fields)
         self.form.attach(label, 0, row, 1, 1)
         self.form.attach(control, 1, row, 1, 1)
         self.fields[name] = control
@@ -421,6 +422,91 @@ def build_home(stack, pages):
     return Gtk.ScrolledWindow(vexpand=True, child=home)
 
 
+def build_background(window):
+    page = Page("Desktop background", "river/background", background_load, background_save,
+                "Saved. Your wallpaper changes the next time you sign in.",
+                description="Choose a picture from your computer or use a solid color.")
+
+    preview = Gtk.Picture(content_fit=Gtk.ContentFit.COVER)
+    preview.set_alternative_text("Selected wallpaper preview")
+    placeholder = Gtk.Label(label="No wallpaper selected")
+    placeholder.add_css_class("dim-label")
+    panel = Gtk.Stack(height_request=190, hexpand=True)
+    panel.add_css_class("card")
+    panel.add_named(preview, "preview")
+    panel.add_named(placeholder, "placeholder")
+    page.form.attach(panel, 0, 0, 2, 1)
+
+    selection = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+    page.form.attach(selection, 0, 1, 2, 1)
+    browse = Gtk.Button(label="Choose wallpaper…")
+    browse.add_css_class("suggested-action")
+    clear = Gtk.Button(label="Use solid color")
+    actions = Gtk.Box(spacing=8)
+    actions.append(browse)
+    actions.append(clear)
+    page.form.attach(actions, 0, 2, 2, 1)
+
+    page.field("color", "Solid color", picker=True, row=3)
+    # Keep the selected path in the page's save model, without a path entry.
+    image = Gtk.Entry()
+    page.fields["image"] = image
+
+    def update_preview(_entry):
+        path = image.get_text()
+        texture = None
+        if path:
+            try:
+                texture = Gdk.Texture.new_from_filename(path)
+            except GLib.Error:
+                placeholder.set_text("Preview unavailable")
+        else:
+            placeholder.set_text("No wallpaper selected")
+        preview.set_paintable(texture)
+        panel.set_visible_child_name("preview" if texture else "placeholder")
+        selection.set_text(Path(path).name if path else "The solid color will be used.")
+        selection.set_tooltip_text(path or None)
+        clear.set_sensitive(bool(path))
+
+    def choose(_button):
+        dialog = Gtk.FileDialog(title="Choose a wallpaper", accept_label="Choose wallpaper")
+        image_filter = Gtk.FileFilter(name="Pictures")
+        image_filter.add_mime_type("image/*")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(image_filter)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(image_filter)
+
+        current = image.get_text()
+        pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
+        if current and Path(current).is_file():
+            dialog.set_initial_file(Gio.File.new_for_path(current))
+        elif pictures and Path(pictures).is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(pictures))
+
+        def selected(dialog, result):
+            try:
+                chosen = dialog.open_finish(result)
+            except GLib.Error as error:
+                if not error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
+                    page.status.set_text(f"Could not open the wallpaper picker: {error.message}")
+                return
+            path = chosen.get_path() if chosen else None
+            if not path or "\n" in path or not Path(path).is_file():
+                page.status.set_text("Choose a picture saved on this computer.")
+                return
+            image.set_text(path)
+            page.status.set_text("Selected. Use Save changes to keep this wallpaper.")
+
+        dialog.open(window, None, selected)
+
+    image.connect("changed", update_preview)
+    clear.connect("clicked", lambda _: image.set_text(""))
+    browse.connect("clicked", choose)
+    update_preview(image)
+    return page
+
+
 def build_window(app):
     window = Gtk.ApplicationWindow(application=app, title="Dotfiles Home")
     window.set_default_size(880, 650)
@@ -444,38 +530,7 @@ def build_window(app):
     desktop.field("smart_borders", "Hide borders around a single window", switch=True)
     desktop.field("enable", "Animations", switch=True)
 
-    background = Page("Desktop background", "river/background", background_load,
-                      background_save, "Saved. The background changes next session.")
-    background.field("color", "Solid color", picker=True)
-    image = background.field("image", "Wallpaper path")
-    browse = Gtk.Button(label="Choose image…", halign=Gtk.Align.START)
-
-    def choose(_):
-        dialog = Gtk.FileDialog(title="Choose a wallpaper")
-        file_filter = Gtk.FileFilter()
-        file_filter.add_mime_type("image/*")
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(file_filter)
-        dialog.set_filters(filters)
-        dialog.set_default_filter(file_filter)
-
-        def selected(dialog, result):
-            try:
-                file = dialog.open_finish(result)
-            except GLib.Error:
-                return
-            if file.get_path():
-                image.set_text(file.get_path())
-
-        dialog.open(window, None, selected)
-
-    browse.connect("clicked", choose)
-    image_actions = Gtk.Box(spacing=8)
-    image_actions.append(browse)
-    clear = Gtk.Button(label="Use solid color")
-    clear.connect("clicked", lambda _: image.set_text(""))
-    image_actions.append(clear)
-    background.form.attach(image_actions, 1, 2, 1, 1)
+    background = build_background(window)
 
     load, save = text_settings(("font_family", "font_size", "window_padding_width",
                                 "background", "foreground", "cursor"), r"[ \t]+")
