@@ -132,10 +132,13 @@ repeat flags on the laptop keys.
 
 `./bin/build-rrwm-hover` builds rrwm v0.1.3 with hover focus and installs it
 under the profile's state directory. With this build, **Super+left-drag**
-moves tiled windows and snaps them back into the layout on release. If the
-dragged window is centered over another tile, it takes that tile’s place.
-**Super+right-drag** resizes from the side where you press. For tiled windows, it moves the divider on that side when one exists. Windows floated
-with **Super+Space** move and resize freely. Floating windows stack above tiles and below fullscreen windows. The build requires Rust, Git, network
+moves tiled windows and snaps them back into the layout on release. When
+windows swap places in a row or column, each keeps its original size along
+that row or column. **Super+right-drag** moves the divider on the side you grab
+while keeping the other dividers fixed. Windows floated with **Super+Space**
+move and resize freely. Tiled windows stay within their tiles, floating
+windows stack above tiles, and each display has at most one fullscreen window
+above both. The build requires Rust, Git, network
 access to GitHub and crates.io on the first build, and the rrwm build dependencies.
 Later builds reuse the cached source and compiled dependencies. Restart River
 to use the custom binary. Removing

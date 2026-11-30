@@ -67,12 +67,14 @@ edit(r"^([ \t]*)(\w+::)WindowInteraction\s*\{\s*window\s*\}(?=\s*=>)",
 
 add_after(r"^([ \t]*)pub pointer_op_edges: u32,[ \t]*$", "pointer state declaration", """\
 pub snap_drag_window: Option<wayland_backend::client::ObjectId>,
+pub snap_arrangement: Option<((String, u32), crate::wm::layout::TileArrangement)>,
 pub tiled_resize: Option<crate::wm::layout::DragResize>,
 pub last_pointer_position: Option<(i32, i32)>,
 pub resize_from_pointer: bool,
 """)
 add_after(r"^([ \t]*)pointer_op_edges: 0,[ \t]*$", "pointer state initializer", """\
 snap_drag_window: None,
+snap_arrangement: None,
 tiled_resize: None,
 last_pointer_position: None,
 resize_from_pointer: false,
@@ -82,10 +84,16 @@ if self.pointer_op_mode != crate::wm::PointerOpMode::None || self.pending_op_end
     return;
 }
 if let Some(id) = self.focused_window.clone() {
-    let tiled = self.windows.iter().any(|window| {
+    let tiled = self.windows.iter().find(|window| {
         window.id == id && !window.is_floating && !window.is_fullscreen
     });
-    if tiled {
+    if let Some(tiled) = tiled {
+        self.snap_arrangement = tiled.output.as_ref().and_then(|output| {
+            let key = (output.clone(), tiled.tags);
+            let area = self.outputs.get(output)?.usable_area;
+            let tree = self.layout_roots.get(&key)?;
+            Some((key, crate::wm::layout::TileArrangement::capture(tree, area)))
+        });
         let geometry = self.last_geometry.get(&id).copied();
         self.perform_action(Action::ToggleFloat);
         if let Some(window) = self.windows.iter_mut().find(|window| window.id == id && window.is_floating) {
@@ -159,6 +167,7 @@ if let Some(resize) = &mut state.tiled_resize {
 """, "    ")
 add_after(r"^([ \t]*)\w+::OpRelease\s*=>\s*\{[ \t]*$", "pointer-release handler", """\
 state.tiled_resize = None;
+let arrangement = state.snap_arrangement.take();
 if let Some(id) = state.snap_drag_window.take() {
     if state.pointer_op_target.as_ref() == Some(&id) {
         let drop = state.windows.iter().find(|window| {
@@ -176,8 +185,19 @@ if let Some(id) = state.snap_drag_window.take() {
             }).map(|window| window.id.clone());
             state.focused_window = Some(id.clone());
             state.perform_action(crate::wm::actions::Action::ToggleFloat);
-            if let (Some(target), Some(tree)) = (target, state.layout_roots.get_mut(&key)) {
-                crate::wm::layout::LayoutNode::swap_windows(tree, &id, &target);
+            if let Some(tree) = state.layout_roots.get_mut(&key) {
+                let restored = if let (Some((origin, saved)), Some(output)) =
+                    (arrangement, state.outputs.get(&key.0))
+                {
+                    origin == key && saved.restore(tree, output.usable_area, &id, target.as_ref())
+                } else {
+                    false
+                };
+                if !restored {
+                    if let Some(target) = target {
+                        crate::wm::layout::LayoutNode::swap_windows(tree, &id, &target);
+                    }
+                }
             }
         }
     }
@@ -193,6 +213,33 @@ if id.version() >= 2 {
     id.set_xcursor_theme(theme, size);
 }
 """, "    ")
+
+def clip_tiled_window(match):
+    indent = match[1]
+    lines = """\
+} else if !w_data.is_fullscreen {
+    let border = border_val as i32;
+    let left = off_l.min(border);
+    let right = off_r.min(border);
+    let top = off_t.min(border);
+    let bottom = off_b.min(border);
+    w_data.window.set_clip_box(-left, -top, current_geo.w + left + right,
+                               current_geo.h + top + bottom);
+} else {
+"""
+    return match[0].splitlines()[0] + "\n" + "\n".join(indent + line for line in lines.splitlines())
+
+
+edit(r"w_data\.window\.set_clip_box\(cx, cy, cw, ch\);\n([ \t]*)\} else \{",
+     "tiled render clipping", clip_tiled_window)
+
+def fullscreen_per_output(match):
+    return (match[0].replace("tags: u32,", "_tags: u32,")
+            .replace("\n" + match[1] + "&& (w.tags & tags) != 0", ""))
+
+
+edit(r"pub fn clear_other_fullscreen\([\s\S]*?w\.output == \*out_name\n([ \t]+)&& \(w\.tags & tags\) != 0",
+     "fullscreen output policy", fullscreen_per_output)
 
 def render_layers(match):
     lines = """\
