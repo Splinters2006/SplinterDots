@@ -24,7 +24,7 @@ natural_scroll=enabled
 if [[ -r "$XDG_CONFIG_HOME/river/natural-scroll" ]]; then
     IFS= read -r natural_scroll < "$XDG_CONFIG_HOME/river/natural-scroll" || true
 fi
-touchpad-scroll "${RIVER_NATURAL_SCROLL:-${natural_scroll:-enabled}}" &
+touchpad-scroll "${RIVER_NATURAL_SCROLL:-${natural_scroll:-enabled}}" "${RIVER_MOUSE_ACCEL:-mouse-flat}" &
 mako &
 river-bar &
 kitty &

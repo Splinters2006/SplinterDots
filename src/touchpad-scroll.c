@@ -9,7 +9,8 @@
 
 struct settings {
     struct river_libinput_config_v1 *config;
-    uint32_t state;
+    int scroll_state;
+    uint32_t mouse_profile;
     unsigned applied;
     unsigned failed;
 };
@@ -17,8 +18,10 @@ struct settings {
 struct device {
     struct device *next;
     struct settings *settings;
+    uint32_t accel_profiles;
     bool natural_scroll;
     bool touchpad;
+    bool configured;
 };
 
 static struct device *devices;
@@ -48,17 +51,31 @@ static int device_event(const void *implementation, void *target, uint32_t opcod
     struct device *device = wl_proxy_get_user_data(proxy);
     if (strcmp(message->name, "natural_scroll_support") == 0) {
         device->natural_scroll = args[0].i != 0;
+    } else if (strcmp(message->name, "accel_profiles_support") == 0) {
+        device->accel_profiles = args[0].u;
+    } else if (strcmp(message->name, "tap_support") == 0) {
+        device->touchpad |= args[0].i > 0;
     } else if (strcmp(message->name, "scroll_method_support") == 0) {
         const uint32_t touchpad_methods = RIVER_LIBINPUT_DEVICE_V1_SCROLL_METHODS_TWO_FINGER |
                                          RIVER_LIBINPUT_DEVICE_V1_SCROLL_METHODS_EDGE;
-        device->touchpad = (args[0].u & touchpad_methods) != 0;
-    } else if (strcmp(message->name, "done") == 0 && device->natural_scroll && device->touchpad) {
-        struct river_libinput_result_v1 *result = river_libinput_device_v1_set_natural_scroll(
-            (struct river_libinput_device_v1 *)proxy, device->settings->state);
+        device->touchpad |= (args[0].u & touchpad_methods) != 0;
+    } else if (strcmp(message->name, "done") == 0 && !device->configured) {
+        struct settings *settings = device->settings;
+        struct river_libinput_device_v1 *input = (struct river_libinput_device_v1 *)proxy;
+        struct river_libinput_result_v1 *result;
+
+        device->configured = true;
+        if (device->touchpad && device->natural_scroll && settings->scroll_state >= 0) {
+            result = river_libinput_device_v1_set_natural_scroll(input, (uint32_t)settings->scroll_state);
+        } else if (!device->touchpad && (device->accel_profiles & settings->mouse_profile) != 0) {
+            result = river_libinput_device_v1_set_accel_profile(input, settings->mouse_profile);
+        } else {
+            return 0;
+        }
+
         if (result == NULL)
             return -1;
-        device->touchpad = false;
-        return wl_proxy_add_dispatcher((struct wl_proxy *)result, result_event, NULL, device->settings);
+        return wl_proxy_add_dispatcher((struct wl_proxy *)result, result_event, NULL, settings);
     }
     return 0;
 }
@@ -113,15 +130,23 @@ static const struct wl_registry_listener registry_listener = {
 
 int main(int argc, char **argv)
 {
-    if (argc != 2 || (strcmp(argv[1], "enabled") != 0 && strcmp(argv[1], "disabled") != 0)) {
-        fputs("Usage: touchpad-scroll {enabled|disabled}\n", stderr);
-        return EXIT_FAILURE;
+    struct settings settings = {.scroll_state = -1};
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "enabled") == 0) {
+            settings.scroll_state = RIVER_LIBINPUT_DEVICE_V1_NATURAL_SCROLL_STATE_ENABLED;
+        } else if (strcmp(argv[i], "disabled") == 0) {
+            settings.scroll_state = RIVER_LIBINPUT_DEVICE_V1_NATURAL_SCROLL_STATE_DISABLED;
+        } else if (strcmp(argv[i], "mouse-flat") == 0) {
+            settings.mouse_profile = RIVER_LIBINPUT_DEVICE_V1_ACCEL_PROFILE_FLAT;
+        } else if (strcmp(argv[i], "mouse-adaptive") == 0) {
+            settings.mouse_profile = RIVER_LIBINPUT_DEVICE_V1_ACCEL_PROFILE_ADAPTIVE;
+        } else {
+            fputs("Usage: touchpad-scroll [enabled|disabled] [mouse-flat|mouse-adaptive]\n", stderr);
+            return EXIT_FAILURE;
+        }
     }
-    struct settings settings = {
-        .state = strcmp(argv[1], "enabled") == 0
-            ? RIVER_LIBINPUT_DEVICE_V1_NATURAL_SCROLL_STATE_ENABLED
-            : RIVER_LIBINPUT_DEVICE_V1_NATURAL_SCROLL_STATE_DISABLED,
-    };
+    if (argc == 1)
+        settings.scroll_state = RIVER_LIBINPUT_DEVICE_V1_NATURAL_SCROLL_STATE_ENABLED;
     struct wl_display *display = wl_display_connect(NULL);
     if (display == NULL) {
         fputs("Run touchpad-scroll from the River session.\n", stderr);
@@ -133,11 +158,11 @@ int main(int argc, char **argv)
     if (wl_display_roundtrip(display) < 0 || settings.config == NULL) {
         fputs("River libinput configuration protocol v2 is unavailable.\n", stderr);
     } else if (wl_display_roundtrip(display) < 0 || wl_display_roundtrip(display) < 0) {
-        fputs("Could not apply the touchpad setting.\n", stderr);
+        fputs("Could not apply the River input settings.\n", stderr);
     } else if (settings.failed != 0 || settings.applied == 0) {
-        fputs("River did not confirm natural scrolling on a touchpad.\n", stderr);
+        fputs("River did not confirm the requested input settings on a device.\n", stderr);
     } else {
-        printf("Touchpad natural scrolling %s on %u device(s).\n", argv[1], settings.applied);
+        printf("Applied River input settings to %u device(s).\n", settings.applied);
         status = EXIT_SUCCESS;
     }
     wl_display_disconnect(display);

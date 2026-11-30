@@ -23,4 +23,4 @@ if [[ ! -x "$binary" || "$source_file" -nt "$binary" || "$0" -nt "$binary" ]]; t
     rmdir -- "$build" 2>/dev/null || true
 fi
 
-"$binary" "${1:-enabled}"
+"$binary" "$@"

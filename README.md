@@ -82,7 +82,12 @@ image. Create `config/zsh/local.zsh` for personal aliases and exports. Set
 `config/kitty/local.conf` to override Kitty defaults. Git ignores all three
 local files.
 
-## Touchpad scrolling
+## Mouse and touchpad
+
+River starts with mouse acceleration off. To apply the flat profile without
+signing out, run `./bin/touchpad-scroll mouse-flat` from a River terminal.
+Use `mouse-adaptive` to restore acceleration for the current session, and set
+`RIVER_MOUSE_ACCEL=mouse-adaptive` in `config/river/local.sh` to keep it on.
 
 Natural scrolling is enabled for touchpads when River starts. Change it on the
 **Touchpad** page in Dotfiles Home. From a River
