@@ -160,5 +160,14 @@ case "$display_manager" in
         printf 'Keeping %s as the boot display manager. greetd is configured.\n' "$display_manager"
         ;;
 esac
+
+# Mako needs a Wayland session. River starts it at login when installing from a TTY.
+if [[ -n ${WAYLAND_DISPLAY:-} ]] &&
+    [[ $(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+        org.freedesktop.DBus NameHasOwner s org.freedesktop.Notifications 2>/dev/null) == 'b false' ]]; then
+    mkdir -p -- "$state"
+    nohup mako --config "$root/config/mako/config" </dev/null >>"$state/mako.log" 2>&1 &
+fi
+
 printf 'To start SplinterDots manually from a TTY, run:\n  %q desktop\n' "$launcher"
 printf '%s\n' 'If NetworkManager was just enabled, it starts on the next boot.'
