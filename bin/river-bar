@@ -13,7 +13,7 @@ import subprocess
 from threading import Thread
 from time import sleep
 
-from bar_config import ZONES, parse_settings
+from bar_config import WORKSPACE_COUNT, ZONES, parse_settings
 from bar_system import network_status, performance_status, system_status
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +25,7 @@ def read_settings():
     return parse_settings((CONFIG / "settings.toml").read_text())
 
 def active_app(line):
-    packet = json.loads(line)
+    packet = line if isinstance(line, dict) else json.loads(line)
     tooltip = packet.get("tooltip", "") if isinstance(packet, dict) else ""
     if not isinstance(tooltip, str):
         return ""
@@ -45,13 +45,39 @@ def follow_rrwm(display, update):
                 with connection.makefile("rb") as stream:
                     for line in stream:
                         try:
-                            update(active_app(line))
+                            packet = json.loads(line)
+                            if isinstance(packet, dict):
+                                update(packet)
                         except (ValueError, UnicodeError):
                             continue
         except OSError:
             pass
-        update("")
+        update({})
         sleep(2)
+
+
+def workspace_state(packet):
+    focused = packet.get("focused_tags")
+    occupied = packet.get("occupied_tags")
+    if type(focused) is not int or type(occupied) is not int or focused < 0 or occupied < 0:
+        return None
+    return [(bool(focused & (1 << index)), bool(occupied & (1 << index)))
+            for index in range(WORKSPACE_COUNT)]
+
+
+def focus_workspace(display, number):
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime or not 1 <= number <= WORKSPACE_COUNT:
+        return False
+    path = Path(runtime) / f"rrwm-{Path(display).name}-cmd.sock"
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(0.5)
+            connection.connect(str(path))
+            connection.sendall(f"focus_workspace {number}\n".encode())
+            return connection.recv(64).strip() == b"ok"
+    except OSError:
+        return False
 
 
 def battery_status(directory=Path("/sys/class/power_supply")):
@@ -247,6 +273,8 @@ def main():
             GLib.timeout_add_seconds(interval, tick)
             return row
 
+        rrwm_updates = []
+
         def active_app_widget():
             row, _, _ = item(None, "application-x-executable-symbolic", bubble=True)
             row.add_css_class("active-app")
@@ -293,8 +321,34 @@ def main():
                 row.set_visible(bool(active))
                 reset()
 
-            Thread(target=follow_rrwm, args=(os.environ["WAYLAND_DISPLAY"],
-                   lambda active: GLib.idle_add(set_active, active)), daemon=True).start()
+            rrwm_updates.append(lambda packet: set_active(active_app(packet)))
+            return row
+
+        def workspaces_widget():
+            row = Gtk.Box(spacing=4)
+            buttons = []
+            display = os.environ["WAYLAND_DISPLAY"]
+            for index in range(1, WORKSPACE_COUNT + 1):
+                widget = Gtk.Button(label=str(index), tooltip_text=f"Workspace {index}", sensitive=False)
+                widget.add_css_class("bubble")
+                widget.add_css_class("workspace")
+                widget.connect("clicked", lambda _, number=index:
+                               Thread(target=focus_workspace, args=(display, number), daemon=True).start())
+                row.append(widget)
+                buttons.append(widget)
+
+            def update(packet):
+                state = workspace_state(packet)
+                for index, widget in enumerate(buttons):
+                    widget.set_sensitive(state is not None)
+                    focused, occupied = state[index] if state else (False, False)
+                    for css, active in (("workspace-current", focused), ("workspace-occupied", occupied)):
+                        if active:
+                            widget.add_css_class(css)
+                        else:
+                            widget.remove_css_class(css)
+
+            rrwm_updates.append(update)
             return row
 
         def watched_widget(icon, read, interval, tooltip=None, click=None, scroll=None, sync=None):
@@ -418,6 +472,8 @@ def main():
 
             if name == "active_app":
                 return active_app_widget()
+            if name == "workspaces":
+                return workspaces_widget()
             if name == "network":
                 if shutil.which("nmtui"):
                     def open_network(_widget, pending):
@@ -469,6 +525,14 @@ def main():
                 widget = make_widget(name)
                 if widget is not None:
                     box.append(widget)
+        if rrwm_updates:
+            def update_rrwm(packet):
+                for callback in rrwm_updates:
+                    callback(packet)
+                return False
+
+            Thread(target=follow_rrwm, args=(os.environ["WAYLAND_DISPLAY"],
+                   lambda packet: GLib.idle_add(update_rrwm, packet)), daemon=True).start()
         layout = Gtk.CenterBox(start_widget=groups["left"], center_widget=groups["center"], end_widget=groups["right"])
         layout.set_size_request(-1, height)
         window.set_child(layout)

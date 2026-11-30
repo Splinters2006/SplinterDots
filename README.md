@@ -116,15 +116,15 @@ and Wayland's scanner.
 | Super+W / Super+Shift+W | Open customization / edit rrwm TOML |
 | Super+Q / Super+F / Super+Space | Close / fullscreen / float |
 | Super+Arrow / Super+Shift+Arrow | Focus / move a window in that direction |
-| Super+1–9 / Super+Shift+1–9 | Switch workspace / move window to workspace |
-| Super+Ctrl+T | Go to workspace 10 for tools |
+| Super+1–5 / Super+Shift+1–5 | Switch workspace / move window to workspace |
+| Super+Tab / Super+Shift+Tab | Next / previous workspace |
 | Super+L | Lock |
 | Super+Shift+S | Copy a selected screenshot to the clipboard |
 | Super+Shift+R / Super+Shift+Escape | Reload / exit |
 | Super+left drag / Super+right drag | Move and snap / resize in place (custom rrwm build) |
 | Laptop keys | Speaker and mic mute, volume, display and keyboard backlight, and media controls |
 
-The tools shortcut jumps to workspace 10. rrwm has no documented equivalent for
+The Workspaces widget highlights the current workspace and lets you click any of the five slots. rrwm has no documented equivalent for
 Hyprland's pin action on Super+Shift+T, or for its per-binding lock and
 repeat flags on the laptop keys.
 
@@ -132,7 +132,7 @@ repeat flags on the laptop keys.
 
 `./bin/build-rrwm-hover` builds rrwm v0.1.3 with hover focus and installs it
 under the profile's state directory. With this build, **Super+left-drag**
-moves tiled windows and snaps them back into the layout on release. When
+moves tiled windows and snaps them back into the layout on release. Drop near an edge to split beside, above, or below another tile. Drop in the middle to swap. When
 windows swap places in a row or column, each keeps its original size along
 that row or column. **Super+right-drag** moves the divider on the side you grab
 while keeping the other dividers fixed. Windows floated with **Super+Space**

@@ -440,3 +440,68 @@ fn collect_current_windows(
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DropEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+pub fn drop_edge(point: (i32, i32), tile: Geometry) -> Option<DropEdge> {
+    if tile.w <= 0 || tile.h <= 0 {
+        return None;
+    }
+    let x = (point.0 - tile.x) as f32 / tile.w as f32;
+    let y = (point.1 - tile.y) as f32 / tile.h as f32;
+    if !(0.0..1.0).contains(&x) || !(0.0..1.0).contains(&y) {
+        return None;
+    }
+    [
+        (x, DropEdge::Left),
+        (1.0 - x, DropEdge::Right),
+        (y, DropEdge::Top),
+        (1.0 - y, DropEdge::Bottom),
+    ]
+    .into_iter()
+    .filter(|(distance, _)| *distance < 0.25)
+    .min_by(|a, b| a.0.total_cmp(&b.0))
+    .map(|(_, edge)| edge)
+}
+
+pub fn split_on_drop(
+    tree: &mut LayoutNode,
+    area: Geometry,
+    dragged: &ObjectId,
+    target: &ObjectId,
+    edge: DropEdge,
+) -> bool {
+    if dragged == target {
+        return false;
+    }
+    let mut windows = std::collections::HashMap::new();
+    collect_current_windows(tree, &mut windows);
+    let Some(window) = windows.get(dragged).cloned() else {
+        return false;
+    };
+    if !windows.contains_key(target) {
+        return false;
+    }
+    let saved = TileSnapshot::capture(tree, area).build(&mut windows, area);
+    let Some(mut layout) = LayoutNode::remove_at(saved, dragged) else {
+        return false;
+    };
+    let axis = match edge {
+        DropEdge::Left | DropEdge::Right => SplitType::Vertical,
+        DropEdge::Top | DropEdge::Bottom => SplitType::Horizontal,
+    };
+    if !layout.insert_at(target, window, axis, None) {
+        return false;
+    }
+    if matches!(edge, DropEdge::Left | DropEdge::Top) {
+        LayoutNode::swap_windows(&mut layout, dragged, target);
+    }
+    *tree = layout;
+    true
+}

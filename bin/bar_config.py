@@ -3,10 +3,12 @@ import re
 import shlex
 import tomllib
 
+WORKSPACE_COUNT = 5
 ZONES = {"left": "Left", "center": "Center", "right": "Right"}
 WIDGETS = {
     "apps": "App launcher",
     "active_app": "Active app",
+    "workspaces": "Workspaces",
     "clock": "Clock",
     "date": "Date",
     "volume": "Speaker volume",
@@ -38,7 +40,7 @@ PERFORMANCE_METRICS = {
     "uptime": "Uptime",
 }
 DEFAULT_LAYOUT = {
-    "left": ["apps", "active_app"],
+    "left": ["apps", "workspaces", "active_app"],
     "center": ["clock"],
     "right": ["volume", "battery", "bluetooth", "settings"],
 }

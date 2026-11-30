@@ -30,6 +30,79 @@ pub enum LayoutNode {
     },
 }
 
+impl LayoutNode {
+    fn remove_at(node: Self, target: &ObjectId) -> Option<Self> {
+        match node {
+            Self::Window(window) if window.id == *target => None,
+            Self::Window(_) => Some(node),
+            Self::Container {
+                split_type,
+                ratio,
+                left_child,
+                right_child,
+            } => {
+                match (
+                    Self::remove_at(*left_child, target),
+                    Self::remove_at(*right_child, target),
+                ) {
+                    (Some(left), Some(right)) => Some(Self::Container {
+                        split_type,
+                        ratio,
+                        left_child: Box::new(left),
+                        right_child: Box::new(right),
+                    }),
+                    (left, right) => left.or(right),
+                }
+            }
+        }
+    }
+
+    fn insert_at(
+        &mut self,
+        target: &ObjectId,
+        window: WindowData,
+        axis: SplitType,
+        ratio: Option<f32>,
+    ) -> bool {
+        match self {
+            Self::Window(current) if current.id == *target => {
+                *self = Self::Container {
+                    split_type: axis,
+                    ratio: ratio.unwrap_or(0.5),
+                    left_child: Box::new(Self::Window(current.clone())),
+                    right_child: Box::new(Self::Window(window)),
+                };
+                true
+            }
+            Self::Container {
+                left_child,
+                right_child,
+                ..
+            } => {
+                left_child.insert_at(target, window.clone(), axis, ratio)
+                    || right_child.insert_at(target, window, axis, ratio)
+            }
+            _ => false,
+        }
+    }
+
+    fn swap_windows(tree: &mut Self, first: &ObjectId, second: &ObjectId) {
+        match tree {
+            Self::Window(window) if &window.id == first => window.id = *second,
+            Self::Window(window) if &window.id == second => window.id = *first,
+            Self::Container {
+                left_child,
+                right_child,
+                ..
+            } => {
+                Self::swap_windows(left_child, first, second);
+                Self::swap_windows(right_child, first, second);
+            }
+            _ => {}
+        }
+    }
+}
+
 include!("../src/rrwm-drag-resize.rs");
 
 const OUTPUT: Geometry = Geometry {
@@ -136,4 +209,36 @@ fn restoring_a_drag_keeps_windows_opened_during_the_drag() {
     let before = row(&live, OUTPUT.w);
     assert!(!saved.restore(&mut live, OUTPUT, &1, Some(&2)));
     assert_eq!(row(&live, OUTPUT.w), before);
+}
+
+#[test]
+fn edge_drops_split_in_the_requested_direction() {
+    let tile = Geometry {
+        x: 100,
+        y: 50,
+        w: 600,
+        h: 400,
+    };
+    assert_eq!(drop_edge((400, 250), tile), None);
+    assert_eq!(drop_edge((99, 250), tile), None);
+    for (point, edge, axis, expected_first) in [
+        ((115, 250), DropEdge::Left, SplitType::Vertical, 1),
+        ((680, 250), DropEdge::Right, SplitType::Vertical, 2),
+        ((400, 65), DropEdge::Top, SplitType::Horizontal, 1),
+        ((400, 430), DropEdge::Bottom, SplitType::Horizontal, 2),
+    ] {
+        assert_eq!(drop_edge(point, tile), Some(edge));
+        let mut tree = split(1920, 960, window(1), window(2));
+        assert!(split_on_drop(&mut tree, OUTPUT, &1, &2, edge));
+        let LayoutNode::Container {
+            split_type,
+            left_child,
+            ..
+        } = tree
+        else {
+            panic!("missing split");
+        };
+        assert!(split_type == axis);
+        assert!(matches!(*left_child, LayoutNode::Window(data) if data.id == expected_first));
+    }
 }

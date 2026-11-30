@@ -67,6 +67,8 @@ edit(r"^([ \t]*)(\w+::)WindowInteraction\s*\{\s*window\s*\}(?=\s*=>)",
 
 add_after(r"^([ \t]*)pub pointer_op_edges: u32,[ \t]*$", "pointer state declaration", """\
 pub snap_drag_window: Option<wayland_backend::client::ObjectId>,
+pub snap_pointer_start: Option<(i32, i32)>,
+pub snap_drag_delta: Option<(i32, i32)>,
 pub snap_arrangement: Option<((String, u32), crate::wm::layout::TileArrangement)>,
 pub tiled_resize: Option<crate::wm::layout::DragResize>,
 pub last_pointer_position: Option<(i32, i32)>,
@@ -74,6 +76,8 @@ pub resize_from_pointer: bool,
 """)
 add_after(r"^([ \t]*)pointer_op_edges: 0,[ \t]*$", "pointer state initializer", """\
 snap_drag_window: None,
+snap_pointer_start: None,
+snap_drag_delta: None,
 snap_arrangement: None,
 tiled_resize: None,
 last_pointer_position: None,
@@ -132,6 +136,10 @@ add_after(r"^([ \t]*)\w+::PointerPosition\s*\{\s*x\s*,\s*y\s*\}\s*=>\s*\{[ \t]*$
           "pointer position handler", "state.last_pointer_position = Some((x, y));", "    ")
 
 add_after(r"^([ \t]*)\w+::ManageStart\s*=>\s*\{[ \t]*$", "manage start handler", """\
+if state.pending_op_start && state.snap_drag_window.is_some() {
+    state.snap_pointer_start = state.last_pointer_position;
+    state.snap_drag_delta = None;
+}
 if std::mem::take(&mut state.resize_from_pointer) && state.pending_op_start {
     if let Some(window) = state.pointer_op_target.as_ref()
         .and_then(|id| state.windows.iter().find(|window| &window.id == id))
@@ -151,6 +159,9 @@ if std::mem::take(&mut state.resize_from_pointer) && state.pending_op_start {
 """, "    ")
 
 add_after(r"^([ \t]*)\w+::OpDelta \{ dx, dy \} => \{[ \t]*$", "pointer-motion handler", """\
+if state.snap_drag_window.is_some() {
+    state.snap_drag_delta = Some((dx, dy));
+}
 if let Some(resize) = &mut state.tiled_resize {
     if let Some(id) = &state.pointer_op_target {
         let key = state.windows.iter().find(|window| {
@@ -168,34 +179,54 @@ if let Some(resize) = &mut state.tiled_resize {
 add_after(r"^([ \t]*)\w+::OpRelease\s*=>\s*\{[ \t]*$", "pointer-release handler", """\
 state.tiled_resize = None;
 let arrangement = state.snap_arrangement.take();
+let pointer_start = state.snap_pointer_start.take();
+let delta = state.snap_drag_delta.take();
 if let Some(id) = state.snap_drag_window.take() {
     if state.pointer_op_target.as_ref() == Some(&id) {
         let drop = state.windows.iter().find(|window| {
             window.id == id && window.is_floating && !window.is_fullscreen && !window.is_minimized
         }).and_then(|window| Some(((window.output.clone()?, window.tags), window.float_geo)));
         if let Some((key, geometry)) = drop {
-            let center = (geometry.x + geometry.w / 2, geometry.y + geometry.h / 2);
-            let target = state.windows.iter().find(|window| {
-                !window.is_floating && !window.is_minimized
-                    && window.output.as_ref() == Some(&key.0) && window.tags == key.1
-                    && state.last_geometry.get(&window.id).is_some_and(|area| {
-                        center.0 >= area.x && center.0 < area.x + area.w
-                            && center.1 >= area.y && center.1 < area.y + area.h
-                    })
-            }).map(|window| window.id.clone());
+            let point = delta.filter(|(x, y)| x.unsigned_abs().saturating_add(y.unsigned_abs()) >= 8)
+                .map(|(dx, dy)| {
+                    pointer_start.map(|(x, y)| (x.saturating_add(dx), y.saturating_add(dy)))
+                        .unwrap_or((geometry.x + geometry.w / 2, geometry.y + geometry.h / 2))
+                });
+            let drop = point.and_then(|point| {
+                state.windows.iter().find_map(|window| {
+                    if window.is_floating || window.is_minimized || window.is_fullscreen
+                        || window.output.as_ref() != Some(&key.0) || window.tags != key.1 {
+                        return None;
+                    }
+                    let area = *state.last_geometry.get(&window.id)?;
+                    if point.0 >= area.x && point.0 < area.x + area.w
+                        && point.1 >= area.y && point.1 < area.y + area.h {
+                        Some((window.id.clone(), crate::wm::layout::drop_edge(point, area)))
+                    } else {
+                        None
+                    }
+                })
+            });
+            let target = drop.as_ref().map(|(id, _)| id);
             state.focused_window = Some(id.clone());
             state.perform_action(crate::wm::actions::Action::ToggleFloat);
             if let Some(tree) = state.layout_roots.get_mut(&key) {
-                let restored = if let (Some((origin, saved)), Some(output)) =
-                    (arrangement, state.outputs.get(&key.0))
-                {
-                    origin == key && saved.restore(tree, output.usable_area, &id, target.as_ref())
-                } else {
-                    false
+                let area = state.outputs.get(&key.0).map(|output| output.usable_area);
+                let split = match (&drop, area) {
+                    (Some((target, Some(edge))), Some(area)) =>
+                        crate::wm::layout::split_on_drop(tree, area, &id, target, *edge),
+                    _ => false,
                 };
-                if !restored {
-                    if let Some(target) = target {
-                        crate::wm::layout::LayoutNode::swap_windows(tree, &id, &target);
+                if !split {
+                    let restored = match (arrangement, area) {
+                        (Some((origin, saved)), Some(area)) if origin == key =>
+                            saved.restore(tree, area, &id, target),
+                        _ => false,
+                    };
+                    if !restored {
+                        if let Some(target) = target {
+                            crate::wm::layout::LayoutNode::swap_windows(tree, &id, target);
+                        }
                     }
                 }
             }
@@ -266,6 +297,96 @@ for tier in 0..3 {
     return "\n".join(match[1] + line for line in lines.splitlines()) + "\n" + match[0]
 
 edit(r"^([ \t]*)proxy\.render_finish\(\);[ \t]*$", "render completion", render_layers)
+add_after(r"^([ \t]*)pub struct WaybarResponse \{[ \t]*$", "workspace status fields", """\
+pub focused_tags: u32,
+pub occupied_tags: u32,
+""", "    ")
+add_after(r"^([ \t]*)let response = WaybarResponse \{[ \t]*$", "workspace status payload", """\
+focused_tags: self.focused_tags & WORKSPACE_MASK,
+occupied_tags: self.focused_output.as_ref()
+    .map_or(occupied, |output| self.get_occupied_tags_for_monitor(output)) & WORKSPACE_MASK,
+""", "    ")
+
+actions = source / "wm/actions.rs"
+text = actions.read_text()
+text = """const WORKSPACE_COUNT: u32 = 5;
+const WORKSPACE_MASK: u32 = (1 << WORKSPACE_COUNT) - 1;
+
+fn workspace_mask(number: u32) -> u32 {
+    if (1..=WORKSPACE_COUNT).contains(&number) { 1 << (number - 1) } else { 0 }
+}
+
+""" + text
+for action in ("FocusTag", "MoveToTag"):
+    old = f"Action::{action}(1 << (idx.saturating_sub(1)))"
+    if text.count(old) != 1:
+        raise SystemExit(f"Could not find the {action} workspace parser.")
+    text = text.replace(old, f"Action::{action}(workspace_mask(idx))")
+old = "let bound_idx = (max_occupied_idx + 1).min(31);"
+for getter in ("get_occupied_tags_for_monitor(&out_id)", "get_occupied_tags()"):
+    pattern = (r"let occupied = self\." + re.escape(getter) + r";\s*"
+               r"let max_occupied_idx = if occupied == 0 \{[\s\S]*?\};"
+               r"(?:\s*//[^\n]*)*\s*" + re.escape(old))
+    text, count = re.subn(pattern, "let bound_idx = WORKSPACE_COUNT - 1;", text)
+    if count != 1:
+        raise SystemExit(f"Could not patch the workspace cycle using {getter}.")
+text = text.replace("(max_occupied_idx.max(focused_idx) + 1).min(31)",
+                    "(max_occupied_idx.max(focused_idx) + 1).min(WORKSPACE_COUNT - 1)")
+text = text.replace("if let Some(ref listener) = self.cmd_listener {",
+                    "if let Some(listener) = self.cmd_listener.as_ref().and_then(|listener| listener.try_clone().ok()) {")
+text = text.replace("while let Ok((mut stream, _)) = listener.accept() {\n                // 1. 读取指令",
+                    "while let Ok((mut stream, _)) = listener.accept() {\n"
+                    "                let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(60)));\n"
+                    "                // 1. 读取指令")
+old = '"ls_clients" => self.get_app_ids_report(),'
+if text.count(old) != 1:
+    raise SystemExit("Could not find the rrwm command handler.")
+text = text.replace(old, old + r"""
+                        _ if command.starts_with("focus_workspace ") => {
+                            let mask = command["focus_workspace ".len()..]
+                                .parse::<u32>().map_or(0, workspace_mask);
+                            if mask != 0 {
+                                self.perform_action(Action::FocusTag(mask));
+                                "ok\n".to_string()
+                            } else {
+                                "Invalid workspace\n".to_string()
+                            }
+                        }
+""")
+actions.write_text(text)
+for action, parameter in (("FocusTag", "mask"), ("MoveToTag", "target_mask")):
+    add_after(rf"^([ \t]*)Action::{action}\({parameter}\) => \{{[ \t]*$", f"{action} guard",
+              f"if !{parameter}.is_power_of_two() || {parameter} & !WORKSPACE_MASK != 0 {{ return; }}", "    ")
+
+add_after(r"^([ \t]*)pub enum Action \{[ \t]*$", "workspace cycle action", "CycleWorkspace(i32),", "    ")
+add_after(r"^([ \t]*)match name\.to_lowercase\(\)\.as_str\(\) \{[ \t]*$", "workspace cycle parsers", """\
+"next_workspace" => Action::CycleWorkspace(1),
+"previous_workspace" => Action::CycleWorkspace(-1),
+""", "    ")
+add_after(r"^([ \t]*)pub fn perform_action\(&mut self, action: Action\) \{[ \t]*\n[ \t]*match action \{[ \t]*$",
+          "workspace cycle dispatch", """\
+    Action::CycleWorkspace(delta) => {
+        self.cycle_tag(delta, if delta > 0 { Direction::Right } else { Direction::Left });
+    }
+""", "    ")
+
+main = source / "main.rs"
+text = main.read_text()
+old = 'format!("/tmp/rrwm-{}-cmd.sock", display_name)'
+if text.count(old) != 2:
+    raise SystemExit("Could not locate both rrwm command socket paths.")
+text = text.replace(old, """std::path::PathBuf::from(
+        std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR is required for rrwm")
+    ).join(format!("rrwm-{}-cmd.sock", std::path::Path::new(&display_name)
+        .file_name().and_then(|name| name.to_str()).unwrap_or("wayland-0")))""")
+anchor = '    cmd_listener\n        .set_nonblocking(true)'
+if text.count(anchor) != 1:
+    raise SystemExit("Could not locate the rrwm command listener.")
+text = text.replace(anchor, """    fs::set_permissions(&cmd_socket_path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+        .expect("Unable to restrict command socket permissions");
+""" + anchor)
+main.write_text(text)
+
 layout = source / "wm/layout.rs"
 layout.write_text(layout.read_text().rstrip() + "\n\n" + Path(sys.argv[2]).read_text())
 print("Enabled hover focus, snap-on-drop, and interactive tiled resizing.")

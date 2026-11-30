@@ -17,7 +17,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango
 
-from bar_config import DEFAULTS, PERFORMANCE_METRICS, WIDGETS, ZONES, custom_widgets, parse_settings
+from bar_config import DEFAULTS, PERFORMANCE_METRICS, WIDGETS, WORKSPACE_COUNT, ZONES, custom_widgets, parse_settings
 from input_config import parse_pointer_settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -917,6 +917,8 @@ ACTIONS = {
     "spawn": "Open an app or run a program",
     "shell": "Run a shell command",
     "focus": "Focus a window or workspace",
+    "next_workspace": "Switch to the next workspace",
+    "previous_workspace": "Switch to the previous workspace",
     "move": "Move a window",
     "close_focused": "Close the active window",
     "toggle_fullscreen": "Toggle fullscreen",
@@ -1059,6 +1061,12 @@ def update_binding(source, previous=None, current=None):
         if not values or any(not isinstance(item, dict) or not isinstance(item.get("action"), str)
                              or not item["action"].strip() for item in values):
             raise ValueError("Choose an action for this keybind.")
+        for item in values:
+            args = item.get("args", [])
+            if (item["action"] in ("focus", "move") and isinstance(args, list) and args
+                and isinstance(args[0], str) and args[0].isdigit()
+                and not 1 <= int(args[0]) <= WORKSPACE_COUNT):
+                raise ValueError(f"Choose a workspace from 1 to {WORKSPACE_COUNT}.")
         table[key] = value
         changed.add(section)
 

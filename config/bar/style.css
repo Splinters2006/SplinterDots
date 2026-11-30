@@ -38,3 +38,20 @@ window.river-bar {
 .river-bar .active-app {
     color: #a0afbd;
 }
+
+.river-bar button.workspace {
+    min-width: 24px;
+    padding: 0 4px;
+    color: #a0afbd;
+}
+
+.river-bar button.workspace-occupied {
+    color: #e7edf3;
+}
+
+.river-bar button.workspace-current,
+.river-bar button.workspace-current:hover {
+    background: #80d4c4;
+    color: #151a21;
+    font-weight: bold;
+}

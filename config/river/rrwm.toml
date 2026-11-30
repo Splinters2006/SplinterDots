@@ -19,6 +19,7 @@ BTN_RIGHT = { action = "resize_interactive" }
 "XF86AudioPrev" = { "action" = "spawn", "args" = ["playerctl", "previous"] }
 
 ["keybindings"."super"]
+"Tab" = { "action" = "next_workspace" }
 "r" = { "action" = "spawn", "args" = ["fuzzel"] }
 "t" = { "action" = "spawn", "args" = ["kitty"] }
 "b" = { "action" = "spawn", "args" = ["zen-browser"] }
@@ -40,15 +41,9 @@ BTN_RIGHT = { action = "resize_interactive" }
 "3" = { "action" = "focus", "args" = ["3"] }
 "4" = { "action" = "focus", "args" = ["4"] }
 "5" = { "action" = "focus", "args" = ["5"] }
-"6" = { "action" = "focus", "args" = ["6"] }
-"7" = { "action" = "focus", "args" = ["7"] }
-"8" = { "action" = "focus", "args" = ["8"] }
-"9" = { "action" = "focus", "args" = ["9"] }
-
-["keybindings"."super+ctrl"]
-"t" = { "action" = "focus", "args" = ["10"] }
 
 ["keybindings"."super+shift"]
+"Tab" = { "action" = "previous_workspace" }
 "w" = { "action" = "spawn", "args" = ["kitty", "sh", "-c", "exec \"${EDITOR:-nano}\" \"$ARCH_DOTFILES_CONFIG/river/rrwm.toml\""] }
 "Left" = { "action" = "move", "args" = ["left"] }
 "Right" = { "action" = "move", "args" = ["right"] }
@@ -59,10 +54,6 @@ BTN_RIGHT = { action = "resize_interactive" }
 "3" = { "action" = "move", "args" = ["3"] }
 "4" = { "action" = "move", "args" = ["4"] }
 "5" = { "action" = "move", "args" = ["5"] }
-"6" = { "action" = "move", "args" = ["6"] }
-"7" = { "action" = "move", "args" = ["7"] }
-"8" = { "action" = "move", "args" = ["8"] }
-"9" = { "action" = "move", "args" = ["9"] }
 "s" = { "action" = "spawn", "args" = ["arch-dotfiles-screenshot"] }
 "r" = { "action" = "reload_configuration" }
 "Escape" = { "action" = "shell", "cmd" = "if [ -n \"$ARCH_DOTFILES_RIVER_PID\" ]; then kill -TERM \"$ARCH_DOTFILES_RIVER_PID\"; fi" }
