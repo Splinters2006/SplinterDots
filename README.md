@@ -19,21 +19,30 @@ cd ~/SplinterDots
 
 The installer installs the desktop, shell, and build dependencies from Arch’s
 repositories. It builds River with drag opacity, the matching rrwm, and the
-input helper, configures
-PipeWire and Bluetooth, and enables NetworkManager for the next boot if
+input helper, configures PipeWire and Bluetooth, clears software radio blocks,
+and enables NetworkManager for the next boot if
 there is no other network service in use. A preexisting River config or
 launcher at one of the install paths is reported before package installation.
 Keep the checkout in place because the profile reads its settings from it.
 Run `./install` again after pulling updates that change the window manager.
 
-Start River from a TTY with `~/.local/bin/splinterdots desktop`. Use
-**Super+Shift+Escape** to return to the TTY. Kitty opens at startup.
+The installer configures greetd with tuigreet and enables it for the next boot
+when greetd is the only configured display manager. Sign in with the account
+that ran the installer to start SplinterDots. The installer keeps a numbered
+backup in `/etc/greetd` when it replaces an existing greetd configuration.
+
+To start SplinterDots manually from a TTY, run
+`~/.local/bin/splinterdots desktop`. Use **Super+Shift+Escape** to end the
+session. Kitty opens at startup.
 From the checkout, `./bin/profile shell` opens the configured Zsh shell and
 `./bin/profile terminal` launches Kitty with the profile settings.
 
-Zen Browser, Spotify, Vesktop, Overskride, and the legacy Bluetooth call-mode
-helper are optional. Their app shortcuts work when the corresponding program
-is installed. The Bluetooth widget opens Blueman when Overskride is unavailable.
+The installer sets up yay and uses it to install Zen Browser, Spotify, Vesktop,
+and Overskride from the Arch User Repository. It reuses any of those commands
+already on your PATH. Follow yay's prompts to review the packages and import
+signing keys when prompted. Use Super+B for Zen Browser, Super+S for Spotify,
+Super+D for Vesktop, and the panel's Bluetooth button for Overskride. The
+legacy Bluetooth call-mode helper is optional.
 
 The launcher uses its own XDG config directory under
 `~/.local/state/arch-dotfiles/desktop-config` by default. Applications launched

@@ -5,7 +5,7 @@ usage() {
     printf '%s\n' 'Usage: ./install [--skip-drag-opacity]' \
         'Run as your regular user on an installed Arch Linux system with internet access and sudo.' \
         'Use --skip-drag-opacity to build rrwm without building the optional compositor.' \
-        'The checkout is used directly. Start River afterward from a TTY with the printed command.'
+        'The checkout is used directly. Sign in at the greetd prompt after reboot.'
 }
 
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
@@ -61,14 +61,15 @@ done
 
 packages=(
     river xorg-xwayland
+    greetd greetd-tuigreet
     zsh starship kitty fuzzel mako swaylock swaybg
     ttf-dejavu adwaita-icon-theme
     python python-gobject gtk4 gtk4-layer-shell
     thunar gvfs nano
     grim slurp wl-clipboard brightnessctl playerctl
     pipewire-pulse wireplumber
-    networkmanager bluez blueman
-    git gcc pkgconf wayland libxkbcommon
+    networkmanager bluez bluez-utils blueman
+    base-devel git wayland libxkbcommon
 )
 # The Arch rustup package supplies the same commands without a conflicting Rust package.
 if ! pacman -Q rustup >/dev/null 2>&1; then
@@ -80,6 +81,27 @@ if (( build_opacity )); then
 fi
 
 sudo pacman -Syu --needed -- "${packages[@]}"
+
+if ! command -v yay >/dev/null; then
+    printf '%s\n' 'Installing yay from the Arch User Repository.'
+    (
+        yay_build=$(mktemp -d)
+        trap 'rm -rf -- "$yay_build"' EXIT
+        git clone https://aur.archlinux.org/yay-bin.git "$yay_build"
+        cd -- "$yay_build"
+        makepkg --syncdeps --install --needed
+    )
+fi
+
+app_packages=()
+for package in zen-browser-bin spotify vesktop-bin overskride-bin; do
+    if ! command -v "${package%-bin}" >/dev/null; then
+        app_packages+=("$package")
+    fi
+done
+if (( ${#app_packages[@]} )); then
+    yay -S --needed -- "${app_packages[@]}"
+fi
 if pacman -Q rustup >/dev/null 2>&1 && ! rustc --version >/dev/null 2>&1; then
     rustup default stable
 fi
@@ -104,6 +126,9 @@ if [[ -z "$network_in_use" ]]; then
     # Start at boot so installation can finish over the current network connection.
     sudo systemctl enable NetworkManager.service
 fi
+if [[ -c /dev/rfkill ]]; then
+    sudo rfkill unblock all
+fi
 sudo systemctl enable --now bluetooth.service
 systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.service
 
@@ -111,5 +136,21 @@ mkdir -p -- "${launcher%/*}" "${rrwm_config%/*}" "$root/wallpapers"
 link_file "$rrwm_config" "$root/config/river/rrwm.toml"
 link_file "$launcher" "$root/bin/profile"
 
-printf '\nSplinterDots is installed. Start it from a TTY with:\n  %q desktop\n' "$launcher"
+display_manager=$(systemctl show --property=Id --value display-manager.service || true)
+greetd_config=/etc/greetd/config.toml
+if ! sudo cmp -s -- "$root/config/greetd.toml" "$greetd_config"; then
+    sudo install -m 0644 --backup=numbered -- "$root/config/greetd.toml" "$greetd_config"
+fi
+
+printf '\n%s\n' 'SplinterDots is installed.'
+case "$display_manager" in
+    ''|display-manager.service|greetd.service)
+        sudo systemctl enable greetd.service
+        printf '%s\n' 'Sign in to SplinterDots at the greetd prompt after reboot.'
+        ;;
+    *)
+        printf 'Keeping %s as the boot display manager. greetd is configured.\n' "$display_manager"
+        ;;
+esac
+printf 'To start SplinterDots manually from a TTY, run:\n  %q desktop\n' "$launcher"
 printf '%s\n' 'If NetworkManager was just enabled, it starts on the next boot.'
